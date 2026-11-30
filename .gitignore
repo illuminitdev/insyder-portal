@@ -21,6 +21,7 @@ coverage/
 *credentials*
 *secret*
 !.env.example
+!**/.env.example
 # Source code that handles secrets (holds no secrets itself)
 !backend/src/utils/secrets.ts
 !backend/src/utils/secrets.test.ts

@@ -1,16 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { login, requestAccess } from "@/lib/auth/session";
 import { ArrowRight, Building2, Lock, Mail, User } from "lucide-react";
-import { SHOW_PLANS } from "@/lib/features";
 
 type Mode = "login" | "register" | "forgot";
-
-/** New customers choose a plan and pay on the marketing site's Pricing page; their login is emailed to them.
- *  While plans are hidden for demos (see lib/features.ts), "Sign up" goes to Book a demo instead. */
-const PRICING_URL = `${(process.env.NEXT_PUBLIC_MARKETING_URL ?? "http://localhost:3001").replace(/\/+$/, "")}/${SHOW_PLANS ? "pricing" : "demo"}`;
 
 function EyeIcon({ open }: { open: boolean }) {
   if (open) {
@@ -52,6 +47,16 @@ export default function LoginPage() {
   const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const p = new URLSearchParams(window.location.search);
+      const m = p.get("mode");
+      if (m === "register" || m === "signup" || p.get("signup") === "1" || p.get("register") === "1") {
+        setMode("register");
+      }
+    }
+  }, []);
+
   const title =
     mode === "login" ? "Welcome back" : mode === "register" ? "Create account" : "Reset password";
   const subtitle =
@@ -67,6 +72,17 @@ export default function LoginPage() {
     setInfo(null);
     setShowPassword(false);
     setRequested(false);
+    if (typeof window !== "undefined") {
+      const url = new URL(window.location.href);
+      if (next === "register") {
+        url.searchParams.set("mode", "register");
+      } else {
+        url.searchParams.delete("mode");
+        url.searchParams.delete("signup");
+        url.searchParams.delete("register");
+      }
+      window.history.replaceState({}, "", url.toString());
+    }
   }
 
   return (
@@ -233,9 +249,13 @@ export default function LoginPage() {
           ) : mode === "login" ? (
             <>
               Don&apos;t have an account?{" "}
-              <a className="auth-link text-[var(--brand)] font-semibold" href={PRICING_URL}>
+              <button
+                type="button"
+                className="auth-link text-[var(--brand)] font-semibold cursor-pointer"
+                onClick={() => switchMode("register")}
+              >
                 Sign up
-              </a>
+              </button>
             </>
           ) : (
             <>

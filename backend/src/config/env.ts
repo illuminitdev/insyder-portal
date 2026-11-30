@@ -81,10 +81,33 @@ export function isStripeConfigured(): boolean {
 }
 
 /** Where people log in: PORTAL_PUBLIC_URL, else the first FRONTEND_ORIGIN. No trailing slash. */
-export function portalUrl(): string {
+export function portalUrl(reqOrigin?: string): string {
   const env = getEnv();
+  if (reqOrigin && /^https?:\/\//i.test(reqOrigin)) {
+    const configured = (env.PORTAL_PUBLIC_URL.trim() || env.FRONTEND_ORIGIN.split(",")[0]!.trim()).replace(/\/+$/, "");
+    const isConfiguredLocal = /localhost|127\.0\.0\.1/.test(configured);
+    const isReqLocal = /localhost|127\.0\.0\.1/.test(reqOrigin);
+    if (isConfiguredLocal && !isReqLocal) {
+      return reqOrigin.replace(/\/+$/, "");
+    }
+    return configured;
+  }
   const url = env.PORTAL_PUBLIC_URL.trim() || env.FRONTEND_ORIGIN.split(",")[0]!.trim();
   return url.replace(/\/+$/, "");
+}
+
+/** Marketing site URL (e.g. for checkout success/cancel redirects). */
+export function marketingSiteUrl(reqOrigin?: string): string {
+  const env = getEnv();
+  const configured = (env.MARKETING_SITE_URL || "").trim().replace(/\/+$/, "");
+  if (reqOrigin && /^https?:\/\//i.test(reqOrigin)) {
+    const isConfiguredLocal = !configured || /localhost|127\.0\.0\.1/.test(configured);
+    const isReqLocal = /localhost|127\.0\.0\.1/.test(reqOrigin);
+    if (isConfiguredLocal && !isReqLocal) {
+      return reqOrigin.replace(/\/+$/, "");
+    }
+  }
+  return configured || "http://localhost:3001";
 }
 
 export function isProduction(): boolean {

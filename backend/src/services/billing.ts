@@ -1,7 +1,7 @@
 import { randomInt } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import Stripe from "stripe";
-import { getEnv, isStripeConfigured, portalUrl } from "../config/env.js";
+import { getEnv, isStripeConfigured, portalUrl, marketingSiteUrl } from "../config/env.js";
 import { getDb } from "../db/client.js";
 import { memberships, offers, sessions, signups, tenants, users, type BillingStatus } from "../db/schema/index.js";
 import { hashPassword } from "../auth/password.js";
@@ -98,7 +98,7 @@ export type SignupInput = {
  * Step 1 of a paid sign-up: save the buyer's details and open Stripe Checkout.
  * Nothing is created in the portal until Stripe confirms the payment (completeSignup).
  */
-export async function startSignup(input: SignupInput) {
+export async function startSignup(input: SignupInput, origin?: string) {
   const stripe = getStripe();
   if (!isPlanKey(input.plan)) throw validationError("Choose a plan");
   const email = input.email.trim().toLowerCase();
@@ -117,7 +117,7 @@ export async function startSignup(input: SignupInput) {
     website: input.website?.trim() || null,
   });
 
-  const site = getEnv().MARKETING_SITE_URL.replace(/\/+$/, "");
+  const site = marketingSiteUrl(origin).replace(/\/+$/, "");
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     line_items: [{ price: await ensurePrice(input.plan), quantity: 1 }],
@@ -202,7 +202,7 @@ async function completeSignup(session: Stripe.Checkout.Session) {
 }
 
 /** What the marketing site's success page shows: whether the account exists yet. Reveals no account details. */
-export async function signupStatus(sessionId: string) {
+export async function signupStatus(sessionId: string, origin?: string) {
   const db = getDb();
   const [row] = await db
     .select({ status: signups.status, email: signups.email, plan: signups.plan })
@@ -216,7 +216,7 @@ export async function signupStatus(sessionId: string) {
     plan: planOf(row.plan).name,
     // Masked, e.g. j***@acme.com, so the page can say where the email went without exposing it
     emailHint: `${user!.slice(0, 1)}***@${domain}`,
-    loginUrl: `${portalUrl()}/login`,
+    loginUrl: `${portalUrl(origin)}/login`,
   };
 }
 
@@ -259,7 +259,13 @@ function isTenantId(v: unknown): v is string {
  * Tenant admin pays for, or switches, the company's plan.
  * With a live subscription the plan is switched in place (Stripe prorates); otherwise Checkout opens.
  */
-export async function changeTenantPlan(input: { tenantId: string; plan: PlanKey; adminEmail: string; actorUserId: string }) {
+export async function changeTenantPlan(input: {
+  tenantId: string;
+  plan: PlanKey;
+  adminEmail: string;
+  actorUserId: string;
+  origin?: string;
+}) {
   const stripe = getStripe();
   if (!isPlanKey(input.plan)) throw validationError("Choose a plan");
   const db = getDb();
@@ -282,7 +288,7 @@ export async function changeTenantPlan(input: { tenantId: string; plan: PlanKey;
     }
   }
 
-  const back = `${portalUrl()}/admin/settings/billing`;
+  const back = `${portalUrl(input.origin)}/admin/settings/billing`;
   const session = await stripe.checkout.sessions.create({
     mode: "subscription",
     line_items: [{ price, quantity: 1 }],
@@ -303,7 +309,7 @@ export type PortalFlow = "cancel" | "payment_method";
  * Stripe's own page for changing the card, downloading invoices or cancelling.
  * With a flow it opens straight on that step: "cancel" (needs a subscription) or "payment_method".
  */
-export async function billingPortalUrl(tenantId: string, flow?: PortalFlow) {
+export async function billingPortalUrl(tenantId: string, flow?: PortalFlow, origin?: string) {
   const stripe = getStripe();
   const [t] = await getDb()
     .select({ customer: tenants.stripeCustomerId, subscription: tenants.stripeSubscriptionId })
@@ -311,7 +317,7 @@ export async function billingPortalUrl(tenantId: string, flow?: PortalFlow) {
     .where(eq(tenants.id, tenantId))
     .limit(1);
   if (!t?.customer) throw validationError("There's no payment on file yet. Choose a plan to pay first.");
-  const returnUrl = `${portalUrl()}/admin/settings/billing`;
+  const returnUrl = `${portalUrl(origin)}/admin/settings/billing`;
   let flowData: Stripe.BillingPortal.SessionCreateParams.FlowData | undefined;
   if (flow === "cancel") {
     if (!t.subscription) throw validationError("There's no subscription to cancel.");
