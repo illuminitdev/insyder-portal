@@ -15,6 +15,7 @@ import { JOB_CRM_SYNC, type CrmSyncJob } from "./crmQueue.js";
 import { handleCrmSync } from "./handlers/crmSync.js";
 import { enqueueDueMonitors, handleMonitorCheck, JOB_MONITOR_CHECK, type MonitorCheckJob } from "./monitorQueue.js";
 import { failStaleResearchRuns } from "./staleRuns.js";
+import { handleEmailSync, JOB_EMAIL_SYNC, resumeEmailSync, type EmailSyncJob } from "./emailQueue.js";
 import { msUntilNextDailyRun, parseDailyTimeUtc } from "./dailySchedule.js";
 
 const STALE_SWEEP_MS = 30 * 60_000;
@@ -113,6 +114,18 @@ export async function startWorker(opts: StartWorkerOptions = {}) {
     ),
   );
 
+  // Reply checks for outreach email. Not `tracked`: a check must not switch on fast polling,
+  // or the database would never sleep while emails await replies.
+  await boss.createQueue(JOB_EMAIL_SYNC, { name: JOB_EMAIL_SYNC, policy: "stately" });
+  registerWorker(
+    await boss.work<EmailSyncJob>(JOB_EMAIL_SYNC, { ...poll }, async ([job]) => {
+      if (job) await handleEmailSync(job.data);
+    }),
+  );
+  void resumeEmailSync()
+    .then((n) => (n ? console.log(`[email-sync] resumed reply checks for ${n} mailbox(es)`) : undefined))
+    .catch((err) => console.error("[email-sync] resume failed:", err));
+
   // Fast rate only while there was recent job activity; no database query at all when idle
   setInterval(() => {
     if (isJobActivityRecent()) notifyWorkers();
@@ -156,6 +169,6 @@ export async function startWorker(opts: StartWorkerOptions = {}) {
 
   const hhmm = `${String(Math.floor(dailyMinutes / 60)).padStart(2, "0")}:${String(dailyMinutes % 60).padStart(2, "0")}`;
   console.log(
-    `Insyder worker listening for research-run, csv-import, crm-import, crm-sync, and monitor checks (monitors daily at ${hhmm} UTC)`,
+    `Insyder worker listening for research-run, csv-import, crm-import, crm-sync, email-sync and monitor checks (monitors daily at ${hhmm} UTC)`,
   );
 }

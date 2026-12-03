@@ -2,8 +2,9 @@
 
 import { PortalLink as Link } from "@/components/layout/PortalLink";
 import { useEffect, useState } from "react";
-import { Copy, Download, RefreshCw, Trash2 } from "lucide-react";
+import { Copy, Download, RefreshCw, Send, Trash2 } from "lucide-react";
 import { approveDraft, deleteDraft, regenerateDraft, saveDraft, type Draft } from "../../lib/api/drafts";
+import { ComposeEmailModal, type ComposeMode } from "../email/ComposeEmailModal";
 import { downloadFile } from "../../lib/api/accounts";
 import { useWorkspace } from "../../hooks/useWorkspace";
 import { formatDate } from "../../lib/utils/dates";
@@ -27,6 +28,7 @@ export function DraftEditor({
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [compose, setCompose] = useState<ComposeMode | null>(null);
 
   useEffect(() => {
     setSubject(draft.subject ?? "");
@@ -63,8 +65,8 @@ export function DraftEditor({
       await navigator.clipboard.writeText(body);
       setNotice(
         isLinkedIn
-          ? "Copied to clipboard. Paste it into your LinkedIn connection request — Insyder never sends messages."
-          : "Copied to clipboard. Send it from your mailbox — Insyder never sends messages.",
+          ? "Copied to clipboard. Paste it into your LinkedIn connection request — Insyder doesn't send LinkedIn messages."
+          : "Copied to clipboard. Paste it into your mailbox, or use Send email to send it from a connected mailbox.",
       );
     } catch {
       setError("Could not copy to clipboard. Please copy manually.");
@@ -172,9 +174,22 @@ export function DraftEditor({
             {!draft.approvedAt ? (
               <Button
                 disabled={busy || dirty}
-                onClick={() => act(() => approveDraft(draft.id, workspaceId, draft.version), "Approved for export.")}
+                onClick={() => act(() => approveDraft(draft.id, workspaceId, draft.version), "Approved. Send it, copy it or export it.")}
               >
                 I&apos;ve reviewed it — approve
+              </Button>
+            ) : null}
+            {draft.approvedAt && !isLinkedIn ? (
+              <Button
+                variant="primary"
+                disabled={busy || dirty}
+                onClick={() =>
+                  setCompose({ kind: "draft", draftId: draft.id, contactId: draft.contactId, subject: draft.subject ?? "", body: draft.body })
+                }
+                title="Send this approved email from a connected mailbox"
+              >
+                <Send size={14} className="mr-1.5" />
+                Send email
               </Button>
             ) : null}
             {can("export") ? (
@@ -186,8 +201,8 @@ export function DraftEditor({
                     act(
                       () => downloadFile(`/v1/drafts/${draft.id}/export?workspaceId=${workspaceId}`, `draft-${draft.accountName}.txt`),
                       isLinkedIn
-                        ? "Downloaded. Paste it into your LinkedIn connection request — Insyder never sends messages."
-                        : "Downloaded. Send it from your own mailbox — Insyder never sends messages.",
+                        ? "Downloaded. Paste it into your LinkedIn connection request — Insyder doesn't send LinkedIn messages."
+                        : "Downloaded. Send it from your own mailbox, or use Send email to send it from a connected mailbox.",
                     )
                   }
                   title={isLinkedIn ? "Download approved note as a text file" : "Download approved email as a text file"}
@@ -236,6 +251,19 @@ export function DraftEditor({
             Delete draft
           </Button>
         </div>
+      ) : null}
+      {compose ? (
+        <ComposeEmailModal
+          open
+          onClose={() => setCompose(null)}
+          accountId={draft.accountId}
+          workspaceId={workspaceId}
+          mode={compose}
+          onSent={(m) => {
+            setNotice(`Sent to ${m.toEmail}. It's on the account's Emails tab, and replies will show there.`);
+            onSaved();
+          }}
+        />
       ) : null}
     </Card>
   );

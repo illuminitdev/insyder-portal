@@ -61,7 +61,7 @@ function DraftsView({ workspaceId }: { workspaceId: string }) {
 
   const tabs: Array<{ key: Tab; label: string; count: number; Icon: typeof FilePen; hint: string }> = [
     { key: "pending", label: "To review", count: pending.length, Icon: FilePen, hint: "Edit and check these, then approve them." },
-    { key: "approved", label: "Approved", count: approved.length, Icon: CircleCheck, hint: "Checked and approved, ready to use. Still nothing is sent from here." },
+    { key: "approved", label: "Approved", count: approved.length, Icon: CircleCheck, hint: "Checked and approved, ready to send from a connected mailbox or to copy." },
   ];
 
   return (

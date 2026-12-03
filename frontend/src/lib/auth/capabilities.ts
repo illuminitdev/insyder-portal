@@ -24,7 +24,8 @@ export type Capability =
   | "view_outcomes"
   | "view_reports"
   | "manage_pipeline"
-  | "manage_integrations";
+  | "manage_integrations"
+  | "manage_mailboxes";
 
 export const ROLE_LABELS: Record<string, string> = {
   tenant_admin: "Tenant admin",
