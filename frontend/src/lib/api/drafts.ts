@@ -4,6 +4,7 @@ export type Draft = {
   id: string;
   accountId: string;
   accountName: string;
+  contactId: string | null;
   channel: string;
   subject: string | null;
   body: string;

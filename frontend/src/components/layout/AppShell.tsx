@@ -16,7 +16,7 @@ import { ProductTour } from "../guide/ProductTour";
 import { InsyderMark } from "../common/InsyderLogo";
 import { PORTALS, portalForRole, portalHome, sectionOf, toPortalPath, visibleSections } from "./portals";
 
-function getNavIconAnimation(key: string): string {
+export function getNavIconAnimation(key: string): string {
   switch (key) {
     case "overview":
       // Subtle tilt and pop
@@ -25,6 +25,7 @@ function getNavIconAnimation(key: string): string {
       // Compass rotates clockwise
       return "group-hover:rotate-45 group-hover:scale-110 group-hover:duration-500";
     case "accounts":
+    case "companies":
       // Building lifts upward
       return "group-hover:-translate-y-1 group-hover:scale-110";
     case "monitors":
@@ -37,6 +38,8 @@ function getNavIconAnimation(key: string): string {
       // Spline curve lift & tilt
       return "group-hover:scale-110 group-hover:rotate-6 group-hover:-translate-y-0.5";
     case "members":
+    case "users":
+    case "access-requests":
       // People bounce / step forward
       return "group-hover:scale-110 group-hover:-translate-y-0.5";
     case "workspaces":
@@ -51,6 +54,7 @@ function getNavIconAnimation(key: string): string {
     case "review":
       return "group-hover:rotate-6 group-hover:scale-110";
     case "work":
+    case "demo-requests":
       return "group-hover:-rotate-6 group-hover:scale-110";
     default:
       return "group-hover:scale-110";

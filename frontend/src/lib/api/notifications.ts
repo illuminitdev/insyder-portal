@@ -2,7 +2,7 @@ import { api } from "./client";
 
 export type NotificationItem = {
   key: string;
-  kind: "tasks" | "review" | "returned" | "decided" | "shared" | "handoff_reply" | "changes" | "accepted";
+  kind: "tasks" | "review" | "returned" | "decided" | "shared" | "handoff_reply" | "changes" | "accepted" | "email_reply";
   label: string;
   detail: string | null;
   /** Page path inside the member's own portal */

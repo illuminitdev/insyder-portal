@@ -23,20 +23,20 @@ import { logout, me, type User } from "@/lib/auth/session";
 import { ApiError } from "@/lib/api/client";
 import { ACCESS_REQUESTS_CHANGED, DEMO_REQUESTS_CHANGED, listAccessRequests, listDemoRequests } from "@/lib/api/platform";
 import { LoadingState } from "@/components/common/LoadingState";
-import { AccountMenu } from "@/components/layout/AppShell";
+import { AccountMenu, getNavIconAnimation } from "@/components/layout/AppShell";
 import { InsyderMark } from "@/components/common/InsyderLogo";
 import { PlatformBell } from "./PlatformBell";
 import { useActiveInterval } from "@/hooks/useActiveInterval";
 import { useSidebarCollapsed } from "@/hooks/useSidebarCollapsed";
 
-const NAV: Array<{ href: string; label: string; Icon: LucideIcon; exact?: boolean }> = [
-  { href: "/platform", label: "Overview", Icon: LayoutDashboard, exact: true },
-  { href: "/platform/companies", label: "Companies", Icon: Building2 },
-  { href: "/platform/workspaces", label: "Workspaces", Icon: Shapes },
-  { href: "/platform/users", label: "Users", Icon: Users },
-  { href: "/platform/access-requests", label: "Access requests", Icon: UserPlus },
-  { href: "/platform/demo-requests", label: "Demo requests", Icon: CalendarCheck },
-  { href: "/platform/settings", label: "Settings", Icon: Settings },
+const NAV: Array<{ key: string; href: string; label: string; Icon: LucideIcon; exact?: boolean }> = [
+  { key: "overview", href: "/platform", label: "Overview", Icon: LayoutDashboard, exact: true },
+  { key: "companies", href: "/platform/companies", label: "Companies", Icon: Building2 },
+  { key: "workspaces", href: "/platform/workspaces", label: "Workspaces", Icon: Shapes },
+  { key: "users", href: "/platform/users", label: "Users", Icon: Users },
+  { key: "access-requests", href: "/platform/access-requests", label: "Access requests", Icon: UserPlus },
+  { key: "demo-requests", href: "/platform/demo-requests", label: "Demo requests", Icon: CalendarCheck },
+  { key: "settings", href: "/platform/settings", label: "Settings", Icon: Settings },
 ];
 
 /** App owner's shell: the same look as the workspace AppShell, but outside any tenant. */
@@ -187,7 +187,7 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
                 href={item.href}
                 prefetch
                 aria-current={active ? "page" : undefined}
-                className={`group flex h-12 items-center gap-4 rounded-[12px] px-3 text-[15px] font-medium transition-colors ${
+                className={`group flex h-12 items-center gap-4 rounded-[12px] px-3 text-[15px] font-medium transition-all duration-200 active:scale-[0.98] ${
                   active
                     ? "bg-[#223D50] font-semibold text-white"
                     : "text-[#C3CED9] hover:bg-white/[0.06] hover:text-white"
@@ -197,9 +197,11 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
                   size={21}
                   strokeWidth={1.75}
                   aria-hidden
-                  className={`shrink-0 ${active ? "text-[#7FD3CB]" : "text-[#8FA2B5] group-hover:text-white"}`}
+                  className={`shrink-0 transition-transform duration-300 ease-out will-change-transform group-active:scale-85 group-active:duration-75 ${getNavIconAnimation(
+                    item.key
+                  )} ${active ? "text-[#7FD3CB]" : "text-[#8FA2B5] group-hover:text-white"}`}
                 />
-                {item.label}
+                <span className="transition-transform duration-200 group-hover:translate-x-0.5">{item.label}</span>
                 {(() => {
                   const badge =
                     item.href === "/platform/access-requests"
@@ -234,11 +236,16 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
           </div>
           <button
             type="button"
-            className="mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-[12px] border border-white/10 bg-white/[0.04] text-[13.5px] font-medium text-[#C3CED9] transition-colors hover:border-white/20 hover:bg-white/10 hover:text-white"
+            className="group mt-2 flex h-10 w-full items-center justify-center gap-2 rounded-[12px] border border-white/10 bg-white/[0.04] text-[13.5px] font-medium text-[#C3CED9] transition-all duration-200 hover:border-white/20 hover:bg-white/10 hover:text-white active:scale-[0.98]"
             onClick={signOut}
           >
-            <LogOut size={15} strokeWidth={1.75} aria-hidden />
-            Log out
+            <LogOut
+              size={15}
+              strokeWidth={1.75}
+              aria-hidden
+              className="shrink-0 transition-transform duration-300 ease-out will-change-transform group-hover:translate-x-1 group-hover:scale-110 group-active:scale-90 group-active:duration-75"
+            />
+            <span className="transition-transform duration-200 group-hover:translate-x-0.5">Log out</span>
           </button>
         </div>
       </aside>

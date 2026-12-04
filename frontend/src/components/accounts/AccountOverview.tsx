@@ -387,27 +387,31 @@ export function AccountKpis({
 
 /* ---------- tabs ---------- */
 
-export type AccountTab = "overview" | "workflow" | "people" | "activity";
+export type AccountTab = "overview" | "workflow" | "people" | "emails" | "activity";
 
 export function AccountTabs({
   tab,
   onChange,
   progress,
   peopleCount,
+  emailCount,
 }: {
   tab: AccountTab;
   onChange: (t: AccountTab) => void;
   progress: string;
   peopleCount: number;
+  /** Conversations on the account; null until known */
+  emailCount?: number | null;
 }) {
   const tabs: Array<{ key: AccountTab; label: string; Icon: LucideIcon; count?: string }> = [
     { key: "overview", label: "Overview & signals", Icon: Target },
     { key: "workflow", label: "Lead workflow", Icon: ListChecks, count: progress },
     { key: "people", label: "Decision makers", Icon: Network, count: String(peopleCount) },
+    { key: "emails", label: "Emails", Icon: Mail, ...(emailCount ? { count: String(emailCount) } : {}) },
     { key: "activity", label: "Timeline & activity", Icon: History },
   ];
   return (
-    <div role="tablist" aria-label="Account sections" className="grid gap-1.5 rounded-[18px] bg-[var(--lilac)] p-1.5 sm:grid-cols-2 xl:grid-cols-4">
+    <div role="tablist" aria-label="Account sections" className="grid gap-1.5 rounded-[18px] bg-[var(--lilac)] p-1.5 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
       {tabs.map(({ key, label, Icon, count }) => {
         const active = key === tab;
         return (

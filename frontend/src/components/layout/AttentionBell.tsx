@@ -16,6 +16,7 @@ import {
   Trash2,
   TrendingUp,
   type LucideIcon,
+  MailOpen,
 } from "lucide-react";
 import { useActiveInterval } from "../../hooks/useActiveInterval";
 import { usePortal } from "../../hooks/usePortal";
@@ -77,6 +78,7 @@ const ICONS: Record<NotificationItem["kind"], LucideIcon> = {
   handoff_reply: Handshake,
   changes: Radar,
   accepted: TrendingUp,
+  email_reply: MailOpen,
 };
 
 /**

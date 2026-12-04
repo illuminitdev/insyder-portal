@@ -26,6 +26,8 @@ export const capabilities = [
   "view_reports",
   "manage_pipeline",
   "manage_integrations",
+  /** Connect, configure and remove the mailboxes outreach is sent from (tenant admin) */
+  "manage_mailboxes",
 ] as const;
 export type Capability = (typeof capabilities)[number];
 
