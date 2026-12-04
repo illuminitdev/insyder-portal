@@ -1,4 +1,4 @@
-import type { FastifyInstance } from "fastify";
+import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { eq } from "drizzle-orm";
 import { authenticateRequired } from "../../middleware/authenticate.js";
@@ -27,6 +27,20 @@ const signupBody = z.object({
     .optional(),
 });
 
+function reqOrigin(req: FastifyRequest): string | undefined {
+  const origin = req.headers.origin;
+  if (typeof origin === "string" && /^https?:\/\//i.test(origin)) return origin;
+  const referer = req.headers.referer;
+  if (typeof referer === "string" && /^https?:\/\//i.test(referer)) {
+    try {
+      return new URL(referer).origin;
+    } catch {
+      // ignore
+    }
+  }
+  return undefined;
+}
+
 export async function billingRoutes(app: FastifyInstance) {
   /** The plans with prices and limits (public: the portal UI reads them instead of hardcoding). */
   app.get("/v1/plans", async () => ({ plans: listPlans(), paymentsEnabled: isStripeConfigured() }));
@@ -34,7 +48,7 @@ export async function billingRoutes(app: FastifyInstance) {
   /** Paid sign-up, step 1: the marketing site sends the buyer's details and gets a Stripe Checkout URL back. */
   app.post("/v1/intake/signups", async (req, reply) => {
     assertIntakeKey(req);
-    const result = await startSignup(signupBody.parse(req.body));
+    const result = await startSignup(signupBody.parse(req.body), reqOrigin(req));
     reply.status(201);
     return result;
   });
@@ -43,7 +57,7 @@ export async function billingRoutes(app: FastifyInstance) {
   app.get("/v1/intake/signups/status", async (req) => {
     assertIntakeKey(req);
     const { sessionId } = z.object({ sessionId: z.string().min(1).max(300) }).parse(req.query);
-    return signupStatus(sessionId);
+    return signupStatus(sessionId, reqOrigin(req));
   });
 
   /** Any member: the company's plan, for limits shown in the app (e.g. monitor frequencies). */
@@ -88,7 +102,7 @@ export async function billingRoutes(app: FastifyInstance) {
     requireCap(m, "manage_membership");
     const { plan } = z.object({ plan: planEnum }).parse(req.body);
     const [me] = await getDb().select({ email: users.email }).from(users).where(eq(users.id, m.userId)).limit(1);
-    return changeTenantPlan({ tenantId: m.tenantId, plan, adminEmail: me!.email, actorUserId: m.userId });
+    return changeTenantPlan({ tenantId: m.tenantId, plan, adminEmail: me!.email, actorUserId: m.userId, origin: reqOrigin(req) });
   });
 
   /** Tenant admin: Stripe's billing page (card, invoices, cancel). */
@@ -97,7 +111,7 @@ export async function billingRoutes(app: FastifyInstance) {
     const m = await loadMembership(req, workspaceId);
     requireCap(m, "manage_membership");
     const { flow } = z.object({ flow: z.enum(["cancel", "payment_method"]).optional() }).parse(req.body ?? {});
-    return billingPortalUrl(m.tenantId, flow);
+    return billingPortalUrl(m.tenantId, flow, reqOrigin(req));
   });
 
   /**

@@ -24,6 +24,8 @@ const nextConfig: NextConfig = {
       { source: "/tenant-admin/workspaces", destination: "/admin/workspaces", permanent: true },
       { source: "/tenant-admin/workspaces/:path*", destination: "/admin/workspaces/:path*", permanent: true },
       { source: "/sales-reviewer", destination: "/reviewer/accounts/sales-acceptance", permanent: true },
+      { source: "/signup", destination: "/login?mode=register", permanent: false },
+      { source: "/register", destination: "/login?mode=register", permanent: false },
     ];
   },
 };
