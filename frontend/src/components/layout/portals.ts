@@ -136,6 +136,7 @@ export const PORTALS: Record<PortalKey, Portal> = {
         // Hidden for demos (see lib/features.ts)
         ...(SHOW_PLANS ? [{ href: "/settings/billing", label: "Plan & billing" }] : []),
         { href: "/settings/crm", label: "Connect to CRM" },
+        { href: "/settings/email", label: "Email" },
         { href: "/settings/branding", label: "Branding" },
       ]),
     ],

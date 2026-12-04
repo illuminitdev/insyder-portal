@@ -6,6 +6,7 @@ Insyder helps infrastructure sales teams find accounts showing buying signals, b
 
 | Document | Read it for |
 |---|---|
+| [Start here (new device)](docs/START-HERE.md) | Setting up on a new machine, `.env`, project log and what's next |
 | [How it works](docs/how-it-works.md) | What the product does, roles, the life of a lead, how the parts connect, folder map |
 | [Tech and data](docs/tech-and-data.md) | The stack, how data is stored, security, background jobs, settings, migrations, tests |
 | [How research works (Exa)](docs/exa-research.md) | Every research feature, how leads are matched and scored, research units, errors |

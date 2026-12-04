@@ -1,4 +1,5 @@
 import { and, desc, eq, gte, inArray, isNotNull, isNull, ne, notInArray, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import { getDb } from "../db/client.js";
 import {
   acceptanceDecisions,
@@ -6,6 +7,7 @@ import {
   auditEvents,
   changeEvents,
   crmMappings,
+  emailMessages,
   handoffAccess,
   handoffs,
   notificationReads,
@@ -26,7 +28,7 @@ export type NotificationEntry = { label: string; href: string };
  */
 export type NotificationItem = {
   key: string;
-  kind: "tasks" | "review" | "returned" | "decided" | "shared" | "handoff_reply" | "changes" | "accepted";
+  kind: "tasks" | "review" | "returned" | "decided" | "shared" | "handoff_reply" | "changes" | "accepted" | "email_reply";
   label: string;
   detail: string | null;
   href: string;
@@ -253,7 +255,28 @@ export async function notificationsFor(m: MembershipContext, email: string): Pro
         ),
       ),
   );
-  const [mine, queueRows, decisions, shared, replies, changes, ready, accepted] = await Promise.all([
+  // Leads answered an email: shown to whoever sent it and to the account's owner
+  const parentEmail = alias(emailMessages, "parent_email");
+  const emailRepliesPromise = when(
+    can("view_accounts"),
+    db
+      .select({ accountId: emailMessages.accountId, name: accounts.name, from: emailMessages.fromEmail, at: emailMessages.occurredAt })
+      .from(emailMessages)
+      .innerJoin(parentEmail, eq(emailMessages.parentId, parentEmail.id))
+      .innerJoin(accounts, eq(emailMessages.accountId, accounts.id))
+      .where(
+        and(
+          eq(emailMessages.tenantId, m.tenantId),
+          eq(emailMessages.workspaceId, m.workspaceId),
+          eq(emailMessages.direction, "in"),
+          eq(emailMessages.kind, "reply"),
+          gte(emailMessages.occurredAt, since),
+          isNull(accounts.deletedAt),
+          or(eq(parentEmail.sentByUserId, m.userId), eq(accounts.ownerUserId, m.userId)),
+        ),
+      ),
+  );
+  const [mine, queueRows, decisions, shared, replies, changes, ready, accepted, emailReplies] = await Promise.all([
     minePromise,
     queuePromise,
     decisionsPromise,
@@ -262,7 +285,21 @@ export async function notificationsFor(m: MembershipContext, email: string): Pro
     changesPromise,
     readyPromise,
     acceptedPromise,
+    emailRepliesPromise,
   ]);
+
+  if (emailReplies.length) {
+    items.push({
+      key: "email_replies",
+      kind: "email_reply",
+      label: `${emailReplies.length} ${plural(emailReplies.length, "lead replied", "replies from leads")} to your emails`,
+      detail: `In the last ${RECENT_DAYS} days`,
+      href: `/accounts/detail?id=${emailReplies[0]!.accountId}&tab=emails`,
+      count: emailReplies.length,
+      times: timesOf(emailReplies.map((r) => r.at)),
+      entries: entriesOf(emailReplies, (r) => `${r.name} · ${r.from}`, (r) => `/accounts/detail?id=${r.accountId}&tab=emails`),
+    });
+  }
 
   // Work handed to me (review tasks have their own group below, so they're not counted twice)
   const assigned = mine.filter((t) => t.createdBy !== m.userId && !(t.type === "review" && can("accept")));

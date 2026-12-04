@@ -9,6 +9,8 @@ import { ScoreBreakdown } from "@/components/research/ScoreBreakdown";
 import { AcceptanceActions } from "@/components/qualification/AcceptanceActions";
 import { ResearchRunStatus } from "@/components/research/ResearchRunStatus";
 import { HandoffPanel } from "@/components/handoffs/HandoffPanel";
+import { EmailPanel } from "@/components/email/EmailPanel";
+import { listAccountEmails } from "@/lib/api/emails";
 import { OpportunityPanel } from "@/components/accounts/OpportunityPanel";
 import { PeoplePanel } from "@/components/accounts/PeoplePanel";
 import { CrmSyncPanel } from "@/components/accounts/CrmSyncPanel";
@@ -148,6 +150,14 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
   // The step chosen when the page opened, so finishing part of a step doesn't jump away from it
   const openedOn = useRef<string | null>(null);
   const [contactCount, setContactCount] = useState<number | null>(null);
+  // Email conversations on the account, for the tab's count
+  const [emailCount, setEmailCount] = useState<number | null>(null);
+  useEffect(() => {
+    if (!accountId) return;
+    listAccountEmails(accountId, workspaceId)
+      .then((r) => setEmailCount(new Set(r.messages.map((m) => m.threadKey)).size))
+      .catch(() => setEmailCount(null));
+  }, [accountId, workspaceId]);
   const [contacts, setContacts] = useState<Contact[]>([]);
   const [hypothesisCount, setHypothesisCount] = useState(0);
   // undefined = still loading, null = no deal recorded
@@ -207,7 +217,7 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
   // Tabs: ?tab=overview|workflow|people|activity. A link to a step (?step=…) opens the workflow.
   const requestedTab = useSearchParams().get("tab") as AccountTab | null;
   const tab: AccountTab =
-    requestedTab && ["overview", "workflow", "people", "activity"].includes(requestedTab)
+    requestedTab && ["overview", "workflow", "people", "emails", "activity"].includes(requestedTab)
       ? requestedTab
       : requestedStep
         ? "workflow"
@@ -695,7 +705,7 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
     {
       key: "drafts",
       phase: "Sell",
-      why: "Write a first message using only reviewed evidence. Insyder never sends anything: you check it, approve it, then use it yourself. Outreach comes before the deal, because stage and value are only known once you've been in touch.",
+      why: "Write a first message using only reviewed evidence. Nothing goes out until you check and approve it; then send it from your connected mailbox (or copy it). Outreach comes before the deal, because stage and value are only known once you've been in touch.",
       title: "Draft outreach",
       done: outreachDone,
       blockedBy: afterAcceptance,
@@ -1335,7 +1345,13 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
 
       <AccountKpis brief={brief} contacts={contacts} opportunity={opportunity} />
 
-      <AccountTabs tab={tab} onChange={selectTab} progress={progress} peopleCount={contactCount ?? contacts.length} />
+      <AccountTabs
+        tab={tab}
+        onChange={selectTab}
+        progress={progress}
+        peopleCount={contactCount ?? contacts.length}
+        emailCount={emailCount}
+      />
 
       {tab === "overview" ? (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
@@ -1375,6 +1391,8 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
             }}
           />
         </Panel>
+      ) : tab === "emails" ? (
+        <EmailPanel accountId={accountId} workspaceId={workspaceId} onCount={setEmailCount} />
       ) : (
         <TimelinePanel events={timeline} />
       )}

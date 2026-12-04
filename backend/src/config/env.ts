@@ -32,6 +32,14 @@ const envSchema = z.object({
   MARKETING_SITE_URL: z.string().optional().default("http://localhost:3001"),
   /** Public URL of this portal's frontend, used for the login link in emails. Default: first FRONTEND_ORIGIN. */
   PORTAL_PUBLIC_URL: z.string().optional().default(""),
+  /** Public URL of this API, used for OAuth return addresses. Default: http://localhost:PORT */
+  API_PUBLIC_URL: z.string().optional().default(""),
+  /** Google OAuth client (Google Cloud → APIs & Services → Credentials). Empty: "Connect Google" is off. */
+  GOOGLE_CLIENT_ID: z.string().optional().default(""),
+  GOOGLE_CLIENT_SECRET: z.string().optional().default(""),
+  /** Microsoft Entra app registration (multi-tenant). Empty: "Connect Microsoft" is off. */
+  MICROSOFT_CLIENT_ID: z.string().optional().default(""),
+  MICROSOFT_CLIENT_SECRET: z.string().optional().default(""),
   /** "true": the API process also runs the background job worker (no separate worker service) */
   RUN_WORKER_IN_API: z
     .string()
@@ -108,6 +116,12 @@ export function marketingSiteUrl(reqOrigin?: string): string {
     }
   }
   return configured || "http://localhost:3001";
+}
+
+/** Public URL of this API (for OAuth return addresses). No trailing slash. */
+export function apiPublicUrl(): string {
+  const env = getEnv();
+  return (env.API_PUBLIC_URL.trim() || `http://localhost:${env.PORT}`).replace(/\/+$/, "");
 }
 
 export function isProduction(): boolean {
