@@ -224,6 +224,7 @@ describe("Business Signal Intelligence Layer", () => {
     it("generates concrete operational implications for cloud migration", () => {
       const context = buildBusinessContext({
         companyName: "BankCorp",
+        offering: "Managed infrastructure",
         classification: {
           category: "cloud_migration",
           rawSummary: "migrating legacy systems to AWS",

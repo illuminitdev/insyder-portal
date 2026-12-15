@@ -103,6 +103,25 @@ describe("drafts service quality", () => {
   });
 
   describe("buildDraftContent", () => {
+    it.each([true, false])("doesn't claim we sell infrastructure when the offer is blank (reviewed evidence: %s)", (reviewed) => {
+      const signal = extractBusinessSignal({
+        rawExcerpt: "Acme Foods is opening a new bakery in Leeds.",
+        companyName: "Acme Foods",
+        offering: "",
+      });
+      for (const channel of ["email", "linkedin_note"]) {
+        const { body } = buildDraftContent({
+          accountName: "Acme Foods",
+          offering: "",
+          channel,
+          signal,
+          actionableHypotheses: [],
+          hasReviewedEvidence: reviewed,
+        });
+        expect(body).not.toMatch(/infrastructure|compute|server|managed IT/i);
+      }
+    });
+
     it("generates the exact expected email structure for Graphcore matching Section 10", () => {
       const signal = extractBusinessSignal({
         rawExcerpt: `The Opportunity\n\nAs Technical Services Director, you will lead the teams that operate and evolve Graphcore's engineering labs, high-performance computing (HPC) platforms, and data center environments globally.`,
@@ -110,6 +129,7 @@ describe("drafts service quality", () => {
         publisher: "job-boards.greenhouse.io",
         canonicalUrl: "https://job-boards.greenhouse.io/graphcore/jobs/123",
         companyName: "Graphcore",
+        offering: "Enterprise servers and managed infrastructure",
       });
 
       const content = buildDraftContent({

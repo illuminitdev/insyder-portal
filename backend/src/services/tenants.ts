@@ -77,12 +77,12 @@ export async function provisionTenant(input: {
   return { tenantId, workspaceId, userId, email };
 }
 
-/** Adds any missing default offer, playbook templates and entitlement row (idempotent). */
+/** Adds any missing offer row (blank: the company says what it sells during setup), playbook templates and entitlement row (idempotent). */
 export async function ensureWorkspaceDefaults(tenantId: string, workspaceId: string) {
   const db = getDb();
   const [offer] = await db.select({ id: offers.id }).from(offers).where(eq(offers.workspaceId, workspaceId)).limit(1);
   if (!offer) {
-    await db.insert(offers).values({ id: newId("ofr"), tenantId, workspaceId, offering: "Infrastructure servers and managed IT" });
+    await db.insert(offers).values({ id: newId("ofr"), tenantId, workspaceId });
   }
 
   const existingPlaybooks = await db

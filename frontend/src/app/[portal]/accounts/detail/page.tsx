@@ -9,6 +9,7 @@ import { ScoreBreakdown } from "@/components/research/ScoreBreakdown";
 import { AcceptanceActions } from "@/components/qualification/AcceptanceActions";
 import { ResearchRunStatus } from "@/components/research/ResearchRunStatus";
 import { HandoffPanel } from "@/components/handoffs/HandoffPanel";
+import { AccountDrafts } from "@/components/drafts/AccountDrafts";
 import { EmailPanel } from "@/components/email/EmailPanel";
 import { listAccountEmails } from "@/lib/api/emails";
 import { OpportunityPanel } from "@/components/accounts/OpportunityPanel";
@@ -285,12 +286,17 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
     void refreshOpportunity();
   }, [refreshOpportunity]);
 
-  useEffect(() => {
+  const refreshDrafts = useCallback(async () => {
     if (!can("view_drafts")) return;
-    void listDrafts(workspaceId, accountId)
-      .then((r) => setDrafts(r.drafts))
-      .catch(() => setDrafts([]));
+    try {
+      setDrafts((await listDrafts(workspaceId, accountId)).drafts);
+    } catch {
+      setDrafts([]);
+    }
   }, [workspaceId, accountId, can]);
+  useEffect(() => {
+    void refreshDrafts();
+  }, [refreshDrafts]);
 
   const refreshTasks = useCallback(async () => {
     if (!can("view_tasks")) return;
@@ -1392,7 +1398,18 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
           />
         </Panel>
       ) : tab === "emails" ? (
-        <EmailPanel accountId={accountId} workspaceId={workspaceId} onCount={setEmailCount} />
+        <div className="space-y-5">
+          {can("view_drafts") ? (
+            <AccountDrafts
+              accountId={accountId}
+              workspaceId={workspaceId}
+              drafts={drafts}
+              lockedReason={draftsLocked}
+              onChanged={refreshDrafts}
+            />
+          ) : null}
+          <EmailPanel accountId={accountId} workspaceId={workspaceId} onCount={setEmailCount} />
+        </div>
       ) : (
         <TimelinePanel events={timeline} />
       )}
