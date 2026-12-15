@@ -439,7 +439,7 @@ function QualifyGuide({ workspaceId }: { workspaceId: string }) {
           onNext={flow.next}
         >
           <TourHint id="qualify.brief">
-            Pick a field, choose how you know it (<strong>source</strong> needs evidence ticked, <strong>prospect confirmed</strong> needs a
+            Pick a fact, write what you know and choose how you know it (<strong>source</strong> needs evidence ticked, <strong>prospect confirmed</strong> needs a
             note of who said it), then <strong>Save fact</strong>.
           </TourHint>
           <div className="mb-5 grid gap-2 sm:grid-cols-2">

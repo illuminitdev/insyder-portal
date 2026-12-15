@@ -7,6 +7,7 @@ import { RequireCap } from "@/components/common/RequireCap";
 import { EvidenceList } from "@/components/research/EvidenceList";
 import { ScoreBreakdown } from "@/components/research/ScoreBreakdown";
 import { AcceptanceActions } from "@/components/qualification/AcceptanceActions";
+import { SendForReview } from "@/components/qualification/SendForReview";
 import { ResearchRunStatus } from "@/components/research/ResearchRunStatus";
 import { HandoffPanel } from "@/components/handoffs/HandoffPanel";
 import { AccountDrafts } from "@/components/drafts/AccountDrafts";
@@ -26,6 +27,8 @@ import { listResearchRuns, startResearchRun, type DiscoveryRow } from "@/lib/api
 import { DiscoveryResults } from "@/components/research/DiscoveryResults";
 import { WhyNowCard } from "@/components/research/WhyNowCard";
 import { createDraft, listDrafts, type Draft } from "@/lib/api/drafts";
+import { AcceptanceGuide, type NextAction } from "@/components/accounts/AcceptanceGuide";
+import { AcceptanceHelp, type AcceptanceStage } from "@/components/accounts/AcceptanceHelp";
 import { LeadStepper, type LeadExtra, type LeadStep } from "@/components/accounts/LeadProgress";
 import { QualificationBrief } from "@/components/qualification/QualificationBrief";
 import { getOpportunity, type Opportunity } from "@/lib/api/opportunities";
@@ -72,54 +75,75 @@ function rememberGuideAccount(
   }
 }
 
-// The lead's 4 steps. Each holds one or more of the parts above, shown as sections in order;
-// a part is locked only while it isn't done and something it depends on isn't done either.
-const GROUPS: Array<{ key: string; title: string; phase: string; why: string; parts: string[] }> = [
+// The lead's steps, one per box in the "How to get this lead accepted" guide. Each shows only its own
+// parts; a part is locked only while it isn't done and something it depends on isn't done either.
+type Group = { key: string; title: string; phase: string; why: string; parts: string[] };
+const RESEARCH: Group = {
+  key: "research",
+  title: "Research and check evidence",
+  phase: "Research",
+  why: "Find public signs this company is about to buy, and check each source yourself.",
+  parts: ["research", "evidence"],
+};
+const PEOPLE: Group = {
+  key: "people",
+  title: "Add a contact",
+  phase: "Research",
+  why: "Note who at the company would buy, with a source. You can skip this if you have nobody yet.",
+  parts: ["people"],
+};
+const BRIEF: Group = {
+  key: "qualify",
+  title: "Say why it's a good lead",
+  phase: "Review",
+  why: "Write why this lead is worth sales time, and add at least one thing you know about the company.",
+  parts: ["qualify"],
+};
+const SELL: Group = {
+  key: "sell",
+  title: "Contact the company",
+  phase: "Sell",
+  why: "Reach out using reviewed evidence, record the deal once you have a response, and send it to your CRM.",
+  parts: ["drafts", "opportunity", "crm", "handoff"],
+};
+const GROUPS: Group[] = [
+  RESEARCH,
+  PEOPLE,
+  BRIEF,
   {
-    key: "research",
-    title: "Research",
-    phase: "Research",
-    why: "Find public signs this company is about to buy, check each source yourself, and note who at the company would buy.",
-    parts: ["research", "evidence", "people"],
-  },
-  {
-    key: "qualify",
-    title: "Qualify & send",
+    key: "send",
+    title: "Send for sales review",
     phase: "Review",
-    why: "Summarise why this lead is worth sales time in a brief, then send it to a named sales reviewer.",
-    parts: ["qualify", "send"],
+    why: "Send the lead to a named sales reviewer. They get a task, so it is clearly theirs to decide.",
+    parts: ["send"],
   },
   {
     key: "decision",
-    title: "Sales decision",
+    title: "Accept the lead",
     phase: "Review",
     why: "The sales reviewer accepts the lead (naming an owner and next action), returns it for more research, or rejects it.",
     parts: ["decision"],
   },
-  {
-    key: "sell",
-    title: "Sell",
-    phase: "Sell",
-    why: "Reach out using reviewed evidence, record the deal once you have a response, and send it to your CRM.",
-    parts: ["drafts", "opportunity", "crm", "handoff"],
-  },
+  SELL,
 ];
-// Workspaces that skip the separate sales review: 3 steps, the person who qualifies accepts
-const SKIP_REVIEW_GROUPS: typeof GROUPS = [
-  GROUPS[0],
+// Workspaces that skip the separate sales review: the person who qualifies accepts
+const SKIP_REVIEW_GROUPS: Group[] = [
+  RESEARCH,
+  PEOPLE,
+  BRIEF,
   {
-    key: "qualify",
-    title: "Qualify & accept",
+    key: "send",
+    title: "Accept the lead",
     phase: "Review",
-    why: "Summarise why this lead is worth sales time, then accept it yourself and choose who works it. This workspace skips the separate sales review.",
-    parts: ["qualify", "send"],
+    why: "Accept the lead yourself and choose who works it. This workspace skips the separate sales review.",
+    parts: ["send"],
   },
-  GROUPS[3],
+  SELL,
 ];
-/** The step that holds a part. "Sales decision" only moves under Qualify when review is skipped */
+/** The step that holds a part. When review is skipped, the decision is made in the "send" step */
 const partToGroup = (key: string | null, isSkipReview = false) => {
   if (!key) return null;
-  if (isSkipReview && key === "decision") return "qualify";
+  if (isSkipReview && key === "decision") return "send";
   const activeGroups = isSkipReview ? SKIP_REVIEW_GROUPS : GROUPS;
   return activeGroups.find((g) => g.parts.includes(key))?.key ?? key;
 };
@@ -224,12 +248,13 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
         ? "workflow"
         : "overview";
 
+  // A whole step scrolls to its top, guide included; a part inside a step scrolls to that part
   function selectStep(key: string) {
     openedOn.current = partToGroup(key, skipReview) ?? key;
     router.replace(portalHref(`/accounts/detail?id=${accountId}&tab=workflow&step=${key}`), { scroll: false });
     let tries = 0;
     const tick = () => {
-      const el = document.getElementById(`part-${key}`) || document.getElementById(`step-${key}`);
+      const el = document.getElementById(`step-${key}`) || document.getElementById(`part-${key}`);
       if (el) {
         el.scrollIntoView({ behavior: "smooth", block: "start" });
       } else if (tries++ < 20) {
@@ -243,7 +268,7 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
     if (requestedStep && tab === "workflow") {
       let tries = 0;
       const tick = () => {
-        const el = document.getElementById(`part-${requestedStep}`) || document.getElementById(`step-${requestedStep}`);
+        const el = document.getElementById(`step-${requestedStep}`) || document.getElementById(`part-${requestedStep}`);
         if (el) {
           el.scrollIntoView({ behavior: "smooth", block: "start" });
         } else if (tries++ < 20) {
@@ -488,7 +513,127 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
   const outreachDone = approvedDrafts.length > 0 || Boolean(skipped.drafts);
   const opportunityWaitsOnOutreach = isMine("drafts") && !outreachDone;
 
-  type StepDraft = Omit<LeadStep, "lockedReason"> & { blockedBy?: string | null };
+  // What the brief still needs before the lead can be accepted (or sent), each linked to its field
+  const briefMissing = qualifyDone
+    ? []
+    : [
+        ...(rationale ? [] : [{ label: "a saved reason", fieldId: "brief-rationale" }]),
+        ...(knownFacts > 0 ? [] : [{ label: "1 known fact", fieldId: "brief-fact-field" }]),
+      ];
+  function goToField(id: string) {
+    const el = document.getElementById(id);
+    // The brief's fields only exist while its step is open
+    if (!el) return selectStep("qualify");
+    el.scrollIntoView({ behavior: "smooth", block: "center" });
+    el.focus({ preventScroll: true });
+  }
+
+  // The (i) beside the accept step: the whole process, who does each part, and where this lead is
+  const acceptanceStages: AcceptanceStage[] = [
+    { key: "research", short: "Research and check evidence", title: "Research the company and review evidence", owner: "Researcher", done: (researchDone && evidenceDone) || sendDone },
+    { key: "people", short: "Add a contact (or skip)", title: "Add a contact, or skip People", owner: "Researcher", done: peopleDone },
+    { key: "brief", short: "Say why it's a good lead", title: "Say why it's a good lead and add one fact", owner: "Researcher", done: qualifyDone },
+    ...(skipReview
+      ? [{ key: "accept" as const, short: "Accept the lead", title: "Accept the lead and choose its owner", owner: "Researcher or sales reviewer", done: accepted }]
+      : [
+          { key: "send" as const, short: "Send for sales review", title: "Send the brief for sales review", owner: "Researcher", done: sendDone },
+          { key: "accept" as const, short: "Accept the lead", title: "Accept the lead and choose its owner", owner: "Sales reviewer", done: accepted },
+        ]),
+    { key: "contact", short: "Contact the company", title: "Contact the company", owner: "Researcher or SDR", done: accepted && outreachDone },
+  ];
+  const STAGE_PART: Record<AcceptanceStage["key"], string> = {
+    research: researchDone ? "evidence" : "research",
+    people: "people",
+    brief: "qualify",
+    send: "send",
+    accept: skipReview ? "send" : "decision",
+    contact: "drafts",
+  };
+  const acceptanceHelp = (
+    <AcceptanceHelp
+      stages={acceptanceStages}
+      note={
+        state === "rejected"
+          ? "Sales rejected this lead. A sales reviewer can reopen it."
+          : state === "needs_research"
+            ? "This lead was returned for more research."
+            : null
+      }
+    />
+  );
+
+  /** The one thing to do now, for the guide above the steps */
+  function nextAction(): NextAction {
+    const waiting = (title: string, who: string): NextAction => ({ title, text: `This part is done by ${who}. You can read along below.`, buttons: [] });
+    const returned =
+      state === "needs_research"
+        ? `Sales returned this lead${decided?.reasonDetail ? `: “${decided.reasonDetail}”. Fix that first. ` : ", so fix what they asked for first. "}`
+        : "";
+    // On the box itself the work is right below, so a button that only opens it would do nothing
+    const openButton = (label: string, step: string) => (selected === step ? [] : [{ label, onClick: () => selectStep(step) }]);
+    if (state === "rejected") {
+      return { title: "Sales rejected this lead", text: "It stops here unless a sales reviewer reopens it.", buttons: [] };
+    }
+    const stage = acceptanceStages.find((s) => !s.done)?.key;
+    switch (stage) {
+      case "research":
+        if (!isMine("evidence")) return waiting("Waiting for research", "the researcher");
+        return researchDone
+          ? {
+              title: "Do this next: check the evidence",
+              text: `${returned}Open a source, check it's really about ${account.name}, then press “Mark as reviewed”. One reviewed source is enough.`,
+              buttons: [{ label: "Check the evidence", onClick: () => selectStep("evidence") }],
+            }
+          : {
+              title: "Do this next: research the company",
+              text: "Insyder looks for public signs that this company may be about to buy. You then check what it found.",
+              buttons: [{ label: "Go to research", onClick: () => selectStep("research") }],
+            };
+      case "people":
+        if (!isMine("people")) return waiting("Waiting for a contact", "the researcher");
+        return {
+          title: "Do this next: add a contact",
+          text: "Add someone at this company and where you found them. Nobody yet? You can skip this.",
+          buttons: openButton("Add a contact", "people"),
+        };
+      case "brief":
+        if (!isMine("qualify")) return waiting("Waiting for the brief", "the researcher");
+        return {
+          title: "Do this next: say why this is a good lead",
+          text: `${rationale ? "The reason is saved. Now add" : knownFacts ? "You've added a fact. Now write" : "Write one or two lines on why it's worth sales time, then add"} ${
+            rationale ? "one thing you know about the company." : knownFacts ? "one or two lines on why it's worth sales time." : "one thing you know about the company."
+          }`,
+          buttons: [
+            ...(rationale ? [] : [{ label: "Write the reason", onClick: () => goToField("brief-rationale") }]),
+            ...(knownFacts ? [] : [{ label: "Add a fact", onClick: () => goToField("brief-fact-field") }]),
+          ],
+        };
+      case "send":
+        if (!isMine("send")) return waiting("Waiting to be sent for review", "the researcher");
+        return {
+          title: state === "needs_research" ? "Do this next: fix it and send it again" : "Do this next: send it for sales review",
+          text: `${returned}Choose a sales reviewer. They get a task to accept, return or reject this lead.`,
+          buttons: openButton("Choose a reviewer", "send"),
+        };
+      default:
+        if (skipReview ? !isMine("send") : !can("accept")) {
+          return waiting("Waiting for a decision", skipReview ? "the researcher or sales reviewer" : "the sales reviewer");
+        }
+        return {
+          title: "Do this next: accept the lead",
+          text: skipReview
+            ? "Choose who will work it and the first thing they should do."
+            : "Read the brief, then accept it and choose who will work it. You can also return or reject it.",
+          buttons: openButton(skipReview ? "Accept the lead" : "Go to the decision", skipReview ? "send" : "decision"),
+        };
+    }
+  }
+
+  type StepDraft = Omit<LeadStep, "lockedReason"> & {
+    blockedBy?: string | null;
+    /** The fields that unlock the step, shown as links in place of blockedBy */
+    missing?: Array<{ label: string; fieldId: string }>;
+  };
   const stepDrafts: StepDraft[] = [
     {
       key: "research",
@@ -615,11 +760,11 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
     {
       key: "qualify",
       phase: "Review",
-      why: "Summarise why this lead is worth sales time: the key facts, each marked as seen in a source, a guess or confirmed, plus a short rationale. The sales reviewer decides from this brief.",
+      why: "Two things are needed: why this lead is worth sales time, and at least one thing you know about the company. Everything else is optional.",
       title: "Qualification brief",
       done: qualifyDone,
       blockedBy: peopleDone ? null : "Add a sourced contact, or skip People.",
-      status: `${plural(knownFacts, "fact")} filled in · rationale ${rationale ? "written" : "not written yet"}`,
+      status: `${plural(knownFacts, "fact")} filled in · reason ${rationale ? "written" : "not written yet"}`,
       content: <QualificationBrief workspaceId={workspaceId} accountId={accountId} brief={brief} onSaved={refresh} />,
     },
     {
@@ -630,7 +775,9 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
         : "Hand the brief to a named sales reviewer. They get a Sales review task with your note, so it is clearly theirs to decide.",
       title: skipReview ? "Accept the lead" : "Send for sales review",
       done: sendDone,
-      blockedBy: qualifyDone ? null : "Fill in the brief facts and rationale first.",
+      blockedBy: qualifyDone ? null : `Still needed: ${briefMissing.map((m) => m.label).join(" and ")}.`,
+      missing: briefMissing,
+      help: acceptanceHelp,
       status: skipReview && editable
         ? state === "needs_research"
           ? "Returned for more research. Fix it, then accept it."
@@ -655,21 +802,33 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
               </p>
             </Card>
           ) : null}
-          <AcceptanceActions
-            accountId={accountId}
-            workspaceId={workspaceId}
-            state={account.acceptanceState}
-            version={account.version}
-            currentOwnerId={account.ownerUserId}
-            reviewedEvidenceCount={reviewed}
-            decisions={brief.decisions}
-            onDone={refresh}
-          />
-          {!skipReview && editable && can("qualify") && can("submit_review") ? (
-            <Link href="/accounts/qualify" onClick={guide("qualify", 4)} className={actionLink}>
-              Or send it with the step-by-step guide →
-            </Link>
-          ) : null}
+          {skipReview ? (
+            <AcceptanceActions
+              accountId={accountId}
+              workspaceId={workspaceId}
+              state={account.acceptanceState}
+              version={account.version}
+              currentOwnerId={account.ownerUserId}
+              reviewedEvidenceCount={reviewed}
+              decisions={brief.decisions}
+              onDone={refresh}
+            />
+          ) : (
+            <SendForReview
+              accountId={accountId}
+              workspaceId={workspaceId}
+              reason={rationale ?? ""}
+              reviewedEvidenceCount={reviewed}
+              sentStatus={
+                editable ? null : sent ? `Sent by ${sent.actorName} on ${formatDate(sent.createdAt)}` : "Sent for review"
+              }
+              tasks={tasks}
+              onSent={() => {
+                void refresh();
+                void refreshTasks();
+              }}
+            />
+          )}
         </>
       ),
     },
@@ -890,11 +1049,12 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
             ? `All ${required.length} parts done`
             : `${required.filter((p) => p.done).length} of ${required.length} done · next: ${next?.title}`,
       mine: parts.some((p) => p.partMine && !p.optional),
+      help: parts.length === 1 ? parts[0]?.help : undefined,
       ownerLabel: owners.join(", "),
       content: (
         <div className="space-y-6">
           {parts.map((p, i) => (
-            <section key={p.key} id={`part-${p.key}`} className="space-y-3">
+            <section key={p.key} id={`part-${p.key}`} className="scroll-mt-24 space-y-3">
               {parts.length > 1 ? (
                 <div
                   className={`flex items-start gap-3 rounded-[14px] border bg-white px-4 py-3.5 sm:px-5 ${
@@ -913,18 +1073,39 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
                   >
                     {p.done ? <Check size={14} strokeWidth={2.5} /> : i + 1}
                   </span>
-                  <div className={`min-w-0 flex-1 ${p.locked ? "opacity-60" : ""}`}>
-                    <h3 className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-semibold leading-snug text-[var(--foreground)]">
-                      {p.title}
-                      {p.done ? <Badge tone="green">Done</Badge> : null}
-                      {p.optional ? <Badge>Optional</Badge> : null}
-                      {!p.partMine ? (
-                        <span className="text-[12px] font-normal text-[var(--muted)]">
-                          Read only · {STEP_OWNERS[p.key]?.label ?? "another role"}
-                        </span>
-                      ) : null}
-                    </h3>
-                    <p className="mt-0.5 text-[13px] text-[var(--muted)]">{p.locked ?? p.status}</p>
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+                      <h3
+                        className={`flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] font-semibold leading-snug text-[var(--foreground)] ${
+                          p.locked ? "opacity-60" : ""
+                        }`}
+                      >
+                        {p.title}
+                        {p.done ? <Badge tone="green">Done</Badge> : null}
+                        {p.optional ? <Badge>Optional</Badge> : null}
+                        {!p.partMine ? (
+                          <span className="text-[12px] font-normal text-[var(--muted)]">
+                            Read only · {STEP_OWNERS[p.key]?.label ?? "another role"}
+                          </span>
+                        ) : null}
+                      </h3>
+                      {p.help}
+                    </div>
+                    {p.locked && p.missing?.length && p.partMine && can("qualify") ? (
+                      <p className="mt-0.5 text-[13px] text-[var(--foreground)]">
+                        Still needed:{" "}
+                        {p.missing.map((m, n) => (
+                          <span key={m.fieldId}>
+                            {n ? " and " : ""}
+                            <button type="button" className="font-semibold text-[var(--brand-active)] underline" onClick={() => goToField(m.fieldId)}>
+                              {m.label}
+                            </button>
+                          </span>
+                        ))}
+                      </p>
+                    ) : (
+                      <p className={`mt-0.5 text-[13px] text-[var(--muted)] ${p.locked ? "opacity-60" : ""}`}>{p.locked ?? p.status}</p>
+                    )}
                     {p.why && !p.locked && !p.done ? (
                       <p className="mt-2 border-t border-[var(--line)] pt-2 text-[12.5px] leading-relaxed text-[var(--muted)]">{p.why}</p>
                     ) : null}
@@ -1384,7 +1565,26 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
           </div>
         </div>
       ) : tab === "workflow" ? (
-        <LeadStepper steps={steps} extras={extras} selected={selected} onSelect={selectStep} />
+        <LeadStepper
+          steps={steps}
+          extras={extras}
+          selected={selected}
+          onSelect={selectStep}
+          guide={
+            accepted || selected === "sell" ? null : (
+              <AcceptanceGuide
+                stages={acceptanceStages}
+                next={nextAction()}
+                viewing={acceptanceStages.find((x) => partToGroup(STAGE_PART[x.key], skipReview) === selected)?.key ?? null}
+                canOpen={(s) =>
+                  (s.done || s === acceptanceStages.find((x) => !x.done)) &&
+                  !steps.find((g) => g.key === partToGroup(STAGE_PART[s.key], skipReview))?.lockedReason
+                }
+                onOpen={(s) => selectStep(STAGE_PART[s.key])}
+              />
+            )
+          }
+        />
       ) : tab === "people" ? (
         <Panel>
           <PeoplePanel

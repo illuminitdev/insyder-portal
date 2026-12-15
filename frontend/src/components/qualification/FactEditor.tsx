@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
 import { Check } from "lucide-react";
 import { api } from "../../lib/api/client";
 import type { EvidenceItem, Fact } from "../../lib/api/accounts";
+import { Badge } from "../ui/Badge";
 import { Button } from "../ui/Button";
 import { Card } from "../ui/Card";
 import { Field, FormError, FormNotice, humanize, inputClass } from "../ui/Field";
@@ -30,6 +31,39 @@ export const BASIS_LABELS: Record<string, string> = {
   prospect_confirmed: "Confirmed by the prospect",
 };
 
+function CardTitle({ title, done }: { title: string; done: boolean }) {
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      <h3 className="text-[15px]">{title}</h3>
+      <Badge tone={done ? "green" : "amber"}>{done ? "Done" : "Needed"}</Badge>
+    </div>
+  );
+}
+
+/** Plain-language help for each fact: what it means, with an example */
+const FIELD_HELP: Record<string, { hint: string; example: string }> = {
+  workload_use_case: { hint: "What they would use your product or service for.", example: "Running their new online ordering system" },
+  current_environment: { hint: "What they use today.", example: "Servers in their own office" },
+  refresh_driver: { hint: "Why they might change or buy now.", example: "Opening a second site in spring" },
+  buying_timeframe: { hint: "When they might buy.", example: "Next 3 to 6 months" },
+  stakeholders: { hint: "Who decides or influences the purchase.", example: "Head of IT and the finance director" },
+  procurement_route: { hint: "How they buy.", example: "Public tender" },
+  incumbent_partner: { hint: "The supplier they work with now.", example: "A local IT services company" },
+  indicative_scope: { hint: "How big the project could be.", example: "About 50 users across two offices" },
+  budget_status: { hint: "Whether money has been set aside.", example: "Budget approved for this year" },
+  location: { hint: "Where the work or delivery would be.", example: "Leeds, UK" },
+  incumbent_hardware: { hint: "The equipment they have now.", example: "Five-year-old rack servers" },
+  deployment_model: { hint: "How they would want it delivered or hosted.", example: "Hosted in the cloud" },
+};
+
+/** "How do you know?" choices, the easiest first */
+const BASIS_OPTIONS = [
+  { key: "research_hypothesis", hint: "Your best guess from the research" },
+  { key: "source_observed", hint: "You can point to a source" },
+  { key: "prospect_confirmed", hint: "Someone at the company told you" },
+  { key: "unknown", hint: "Nobody knows yet" },
+];
+
 export function FactEditor({
   accountId,
   workspaceId,
@@ -49,7 +83,7 @@ export function FactEditor({
 }) {
   const [fieldKey, setFieldKey] = useState(FIELD_KEYS[0]!);
   const [value, setValue] = useState("");
-  const [basis, setBasis] = useState("unknown");
+  const [basis, setBasis] = useState("research_hypothesis");
   const [evidenceIds, setEvidenceIds] = useState<string[]>([]);
   const [confirmationNote, setConfirmationNote] = useState("");
   const [rationaleText, setRationaleText] = useState(rationale ?? "");
@@ -62,7 +96,8 @@ export function FactEditor({
   useEffect(() => {
     const current = facts.find((f) => f.fieldKey === fieldKey);
     setValue(current?.value ?? "");
-    setBasis(current?.basis ?? "unknown");
+    // Nothing recorded yet: start on "hypothesis" so there is somewhere to type; it claims the least
+    setBasis(current && current.basis !== "unknown" ? current.basis : "research_hypothesis");
     setEvidenceIds(current ? (JSON.parse(current.evidenceIdsJson) as string[]) : []);
     setConfirmationNote("");
   }, [fieldKey, facts]);
@@ -109,14 +144,15 @@ export function FactEditor({
           onSubmit={(e) => {
             e.preventDefault();
             setRationaleState("saving");
-            void save({ rationale: rationaleText }, "Rationale saved.").then((ok) =>
+            void save({ rationale: rationaleText }, "Reason saved.").then((ok) =>
               setRationaleState(ok ? "saved" : "idle"),
             );
           }}
         >
-          <h3 className="text-[15px]">Qualification rationale</h3>
-          <Field label="Why this account is worth sales time">
+          <CardTitle title="Why is this lead worth sales time?" done={Boolean(rationale?.trim())} />
+          <Field label="One or two lines is enough">
             <textarea
+              id="brief-rationale"
               className={inputClass}
               rows={3}
               value={rationaleText}
@@ -138,7 +174,7 @@ export function FactEditor({
           >
             <span className="inline-flex items-center gap-1.5">
               {rationaleState === "saved" ? <Check size={16} aria-hidden /> : null}
-              {rationaleState === "saving" ? "Saving…" : rationaleState === "saved" ? "Saved" : "Save rationale"}
+              {rationaleState === "saving" ? "Saving…" : rationaleState === "saved" ? "Saved" : "Save reason"}
             </span>
           </Button>
         </form>
@@ -165,35 +201,57 @@ export function FactEditor({
             );
           }}
         >
-          <h3 className="text-[15px]">Edit a fact</h3>
-          <p className="text-xs text-[var(--muted)]">
-            Unknown is a valid answer. Never fill in budget, vendor, people or intent you can&apos;t support.
+          <CardTitle title="What do you know about the company?" done={facts.some((f) => f.basis !== "unknown")} />
+          <p className="text-[13px] text-[var(--muted)]">
+            Add at least one fact. The rest can stay unknown: never make up a budget, supplier, person or plan.
           </p>
           <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Field">
-              <select className={inputClass} value={fieldKey} onChange={(e) => setFieldKey(e.target.value)}>
+            <Field label="Fact" hint={FIELD_HELP[fieldKey]?.hint}>
+              <select id="brief-fact-field" className={inputClass} value={fieldKey} onChange={(e) => setFieldKey(e.target.value)}>
                 {FIELD_KEYS.map((f) => (
                   <option key={f} value={f}>
                     {humanize(f)}
+                    {facts.some((x) => x.fieldKey === f && x.basis !== "unknown") ? " ✓" : ""}
                   </option>
                 ))}
               </select>
             </Field>
-            <Field label="Basis">
-              <select className={inputClass} value={basis} onChange={(e) => setBasis(e.target.value)}>
-                {Object.entries(BASIS_LABELS).map(([k, label]) => (
-                  <option key={k} value={k}>
-                    {label}
-                  </option>
-                ))}
-              </select>
-            </Field>
+            {basis !== "unknown" ? (
+              <Field label="What you know">
+                <input
+                  className={inputClass}
+                  value={value}
+                  onChange={(e) => setValue(e.target.value)}
+                  placeholder={`e.g. ${FIELD_HELP[fieldKey]?.example ?? ""}`}
+                />
+              </Field>
+            ) : null}
           </div>
-          {basis !== "unknown" ? (
-            <Field label="Value">
-              <input className={inputClass} value={value} onChange={(e) => setValue(e.target.value)} placeholder="e.g. Private cloud for claims systems" />
-            </Field>
-          ) : null}
+          <fieldset>
+            <legend className="text-xs font-semibold text-[var(--muted)]">How do you know?</legend>
+            <div className="mt-1.5 grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+              {BASIS_OPTIONS.map((o) => (
+                <label
+                  key={o.key}
+                  className={`flex cursor-pointer items-start gap-2.5 rounded-xl border px-3 py-2.5 transition ${
+                    basis === o.key ? "border-[var(--brand)] bg-[var(--brand-tint)]" : "border-[var(--line)] bg-white hover:border-[var(--input-border)]"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="fact-basis"
+                    className="mt-1 accent-[var(--brand)]"
+                    checked={basis === o.key}
+                    onChange={() => setBasis(o.key)}
+                  />
+                  <span>
+                    <span className="block text-[13px] font-semibold text-[var(--foreground)]">{BASIS_LABELS[o.key]}</span>
+                    <span className="block text-[12px] text-[var(--muted)]">{o.hint}</span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
           {basis === "source_observed" ? (
             <fieldset className="space-y-1.5">
               <legend className="text-xs font-semibold text-[var(--muted)]">Supporting evidence (required)</legend>

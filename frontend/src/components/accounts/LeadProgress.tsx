@@ -1,6 +1,6 @@
 "use client";
 
-import { Check, ChevronDown, ChevronRight, Eye, Info, Lock, X } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, ChevronDown, ChevronRight, Eye, Info, Lock, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { Button } from "../ui/Button";
 
@@ -18,6 +18,8 @@ export type LeadStep = {
   phase?: string;
   /** What this step is and why it's part of the process (shown above the step's work) */
   why?: string;
+  /** Shown beside the title, e.g. an (i) explaining the process */
+  help?: ReactNode;
   /** What the step shows when it is selected */
   content: ReactNode;
   /** Extra controls shown in the step's footer, left of "Next" (e.g. Skip) */
@@ -280,9 +282,12 @@ export function LeadStepper({
   extras = [],
   selected,
   onSelect,
+  guide,
 }: {
   steps: LeadStep[];
   extras?: LeadExtra[];
+  /** Shown above the selected step, in place of its "Why this step" note */
+  guide?: ReactNode;
   selected: string;
   onSelect: (key: string) => void;
 }) {
@@ -296,7 +301,10 @@ export function LeadStepper({
   const step = index >= 0 ? steps[index] : null;
   const mine = step ? isMine(step) : false;
   const extra = step ? null : extras.find((e) => e.key === selected);
-  const next = step ? steps.slice(index + 1).find((s) => !s.lockedReason) : undefined;
+  const previous = step ? steps[index - 1] : undefined;
+  const next = step ? steps[index + 1] : undefined;
+  // Your own step must be finished first; someone else's can be read past once the next one is open
+  const nextBlocked = !step || !next ? null : mine && !step.done ? "Finish this step first" : (next.lockedReason ?? null);
 
   const progress = (
     <ProgressPopover
@@ -311,34 +319,38 @@ export function LeadStepper({
   );
 
   return (
-    <section aria-live="polite" className="min-w-0 space-y-5">
+    <section id={step ? `step-${step.key}` : undefined} aria-live="polite" className="min-w-0 scroll-mt-24 space-y-5">
+      {step ? guide : null}
       {step ? (
         <>
           <header className="rounded-[14px] border border-[var(--line)] bg-white px-4 py-4 sm:px-6 sm:py-5">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
               <div className="min-w-0 flex-1">
                 <p className="flex flex-wrap items-center gap-2 text-[11.5px] font-semibold uppercase tracking-[0.08em] text-[var(--brand-active)]">
-                  Step {index + 1} of {steps.length}
-                  {step.optional ? " · optional" : ""}
+                  {/* The guide above has its own step numbers; two counts side by side confuse */}
+                  {guide ? null : `Step ${index + 1} of ${steps.length}${step.optional ? " · optional" : ""}`}
                   {!mine ? (
                     <span className="inline-flex items-center gap-1.5 rounded-full border border-[var(--line)] px-2.5 py-0.5 normal-case tracking-normal text-[var(--muted)]">
                       <Eye size={12} aria-hidden /> Read only · done by {step.ownerLabel || "another role"}
                     </span>
                   ) : null}
                 </p>
-                <h2 className="mt-1.5 flex flex-wrap items-center gap-2 text-[20px] sm:text-[22px] font-semibold leading-tight">
-                  {step.title}
-                  {step.done ? (
-                    <span className="inline-flex items-center gap-1 rounded-full bg-[var(--badge-green-bg)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--badge-green-fg)]">
-                      <Check size={13} strokeWidth={2.5} aria-hidden /> Done
-                    </span>
-                  ) : null}
-                </h2>
+                <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                  <h2 className="flex flex-wrap items-center gap-2 text-[20px] sm:text-[22px] font-semibold leading-tight">
+                    {step.title}
+                    {step.done ? (
+                      <span className="inline-flex items-center gap-1 rounded-full bg-[var(--badge-green-bg)] px-2.5 py-0.5 text-[12px] font-semibold text-[var(--badge-green-fg)]">
+                        <Check size={13} strokeWidth={2.5} aria-hidden /> Done
+                      </span>
+                    ) : null}
+                  </h2>
+                  {step.help}
+                </div>
                 <p className="mt-1 text-sm text-[var(--muted)]">{step.status}</p>
               </div>
               <div className="shrink-0">{progress}</div>
             </div>
-            {step.why ? (
+            {step.why && !guide ? (
               <div className="mt-4 flex gap-3 rounded-[10px] bg-[var(--chip-bg)] px-4 py-3">
                 <Info size={16} className="mt-0.5 shrink-0 text-[var(--muted)]" aria-hidden />
                 <p className="text-[13px] leading-relaxed text-[var(--foreground)]">
@@ -351,16 +363,34 @@ export function LeadStepper({
 
           <div className="space-y-5">{step.content}</div>
 
-          {(mine && step.footer) || (next && (step.done || !mine)) ? (
-            <div className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[var(--line)] bg-white px-4 py-3 sm:px-6 sm:py-4">
-              <div className="min-w-0">{mine ? step.footer : null}</div>
-              {next && (step.done || !mine) ? (
-                <Button variant="primary" onClick={() => onSelect(next.key)}>
-                  Next: {next.title} →
+          {mine && step.footer ? <div>{step.footer}</div> : null}
+
+          <nav
+            aria-label="Lead steps"
+            className="flex flex-wrap items-center justify-between gap-3 rounded-[14px] border border-[var(--line)] bg-white px-4 py-3 sm:px-6 sm:py-4"
+          >
+            {previous ? (
+              <Button onClick={() => onSelect(previous.key)}>
+                <ArrowLeft size={15} className="mr-1.5" aria-hidden />
+                Previous: {previous.title}
+              </Button>
+            ) : (
+              <span />
+            )}
+            {next ? (
+              <div className="flex flex-wrap items-center justify-end gap-3">
+                {nextBlocked ? (
+                  <span className="inline-flex items-center gap-1.5 text-[13px] text-[var(--muted)]">
+                    <Lock size={13} aria-hidden /> {nextBlocked}
+                  </span>
+                ) : null}
+                <Button variant="primary" disabled={Boolean(nextBlocked)} onClick={() => onSelect(next.key)}>
+                  Next: {next.title}
+                  <ArrowRight size={15} className="ml-1.5" aria-hidden />
                 </Button>
-              ) : null}
-            </div>
-          ) : null}
+              </div>
+            ) : null}
+          </nav>
         </>
       ) : extra ? (
         <>

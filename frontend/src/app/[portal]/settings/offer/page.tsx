@@ -455,14 +455,14 @@ function OfferSettings({ workspaceId }: { workspaceId: string }) {
             [
               {
                 value: false,
-                title: "With sales review (4 steps)",
-                steps: "Research → Qualify & send → Sales decision → Sell",
+                title: "With sales review (6 steps)",
+                steps: "Research → Contact → Reason → Send for review → Accept → Sell",
                 blurb: "A researcher sends each lead to a named sales reviewer, who accepts it and picks the owner. Best for larger teams.",
               },
               {
                 value: true,
-                title: "Skip sales review (3 steps)",
-                steps: "Research → Qualify & accept → Sell",
+                title: "Skip sales review (5 steps)",
+                steps: "Research → Contact → Reason → Accept → Sell",
                 blurb: "Whoever qualifies a lead accepts it and picks who works it: themselves or a teammate. Best for small teams or one person.",
               },
             ] as const

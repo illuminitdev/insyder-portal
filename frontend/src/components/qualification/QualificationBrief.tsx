@@ -20,7 +20,7 @@ type QualResponse = {
 };
 
 /**
- * The qualification brief: current facts with their basis and sources, the editor, and
+ * The qualification brief: the editor, then what is known so far with its basis and sources, and
  * superseded values. Used on the Qualification page and inside the account's step 4.
  */
 export function QualificationBrief({
@@ -56,46 +56,13 @@ export function QualificationBrief({
 
   const evidenceTitle = new Map(brief.evidence.map((e) => [e.id, e.sourceTitle || e.sourceUrl]));
 
+  const known = FIELD_KEYS.map((key) => data.facts.find((f) => f.fieldKey === key)).filter(
+    (f): f is Fact => Boolean(f && f.basis !== "unknown"),
+  );
+  const unknown = FIELD_KEYS.filter((key) => !known.some((f) => f.fieldKey === key));
+
   return (
     <div className="space-y-5">
-      <Card>
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <h2 className="text-[16px]">Current brief</h2>
-          <StatusBadge status={brief.account.acceptanceState} />
-        </div>
-        <p className="mt-2 text-sm">
-          <span className="font-semibold">Rationale: </span>
-          {data.qualification.rationale ?? <span className="text-[var(--muted)]">Not written yet</span>}
-        </p>
-        <dl className="mt-4 divide-y divide-[var(--line)] text-sm">
-          {FIELD_KEYS.map((key) => {
-            const f = data.facts.find((x) => x.fieldKey === key);
-            const refs = f ? (JSON.parse(f.evidenceIdsJson) as string[]) : [];
-            return (
-              <div key={key} className="grid gap-1 py-2.5 sm:grid-cols-[220px_1fr]">
-                <dt className="font-semibold">{humanize(key)}</dt>
-                <dd>
-                  <span>{f?.value ?? <span className="text-[var(--muted)]">Unknown</span>}</span>{" "}
-                  <Badge tone={f?.basis === "prospect_confirmed" ? "green" : f?.basis === "source_observed" ? "blue" : f?.basis === "research_hypothesis" ? "amber" : "default"}>
-                    {BASIS_LABELS[f?.basis ?? "unknown"]}
-                  </Badge>
-                  {refs.length ? (
-                    <span className="block text-xs text-[var(--muted)]">
-                      Sources: {refs.map((id) => evidenceTitle.get(id) ?? id).join("; ")}
-                    </span>
-                  ) : null}
-                  {f?.confirmationNote ? (
-                    <span className="block text-xs text-[var(--muted)]">
-                      Confirmation: {f.confirmationNote} ({formatDate(f.confirmedAt)})
-                    </span>
-                  ) : null}
-                </dd>
-              </div>
-            );
-          })}
-        </dl>
-      </Card>
-
       {can("qualify") ? (
         <FactEditor
           accountId={accountId}
@@ -110,6 +77,51 @@ export function QualificationBrief({
           }}
         />
       ) : null}
+
+      <Card>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="text-[16px]">What we know so far</h2>
+          <StatusBadge status={brief.account.acceptanceState} />
+        </div>
+        <p className="mt-2 text-sm">
+          <span className="font-semibold">Why it&apos;s worth sales time: </span>
+          {data.qualification.rationale || <span className="text-[var(--muted)]">Not written yet</span>}
+        </p>
+        {known.length ? (
+          <dl className="mt-4 divide-y divide-[var(--line)] text-sm">
+            {known.map((f) => {
+              const refs = JSON.parse(f.evidenceIdsJson) as string[];
+              return (
+                <div key={f.fieldKey} className="grid gap-1 py-2.5 sm:grid-cols-[220px_1fr]">
+                  <dt className="font-semibold">{humanize(f.fieldKey)}</dt>
+                  <dd>
+                    <span>{f.value}</span>{" "}
+                    <Badge tone={f.basis === "prospect_confirmed" ? "green" : f.basis === "source_observed" ? "blue" : "amber"}>
+                      {BASIS_LABELS[f.basis]}
+                    </Badge>
+                    {refs.length ? (
+                      <span className="block text-xs text-[var(--muted)]">
+                        Sources: {refs.map((id) => evidenceTitle.get(id) ?? id).join("; ")}
+                      </span>
+                    ) : null}
+                    {f.confirmationNote ? (
+                      <span className="block text-xs text-[var(--muted)]">
+                        Confirmation: {f.confirmationNote} ({formatDate(f.confirmedAt)})
+                      </span>
+                    ) : null}
+                  </dd>
+                </div>
+              );
+            })}
+          </dl>
+        ) : null}
+        {unknown.length ? (
+          <p className="mt-3 text-[13px] leading-relaxed text-[var(--muted)]">
+            <span className="font-semibold">Not known yet ({unknown.length}): </span>
+            {unknown.map(humanize).join(", ")}
+          </p>
+        ) : null}
+      </Card>
 
       {data.history.length ? (
         <Card>
