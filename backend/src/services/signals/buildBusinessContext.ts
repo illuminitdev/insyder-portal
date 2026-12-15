@@ -3,10 +3,10 @@ import type { ClassifiedSignalData } from "./classifySignal.js";
 
 /**
  * Classifies an offering string into its primary business model domain.
- * Defaults to "infrastructure" when empty for backward compatibility with existing tests.
+ * "general" (neutral wording) while the workspace hasn't said what it sells.
  */
 export function detectOfferingCategory(offering?: string | null): "recruitment" | "infrastructure" | "software" | "services" | "general" {
-  if (!offering || !offering.trim()) return "infrastructure";
+  if (!offering || !offering.trim()) return "general";
   const o = offering.toLowerCase();
   if (/(?:recruitment|staffing|talent|search|headhunt|hiring|workforce|placement|executive search)/i.test(o)) {
     return "recruitment";

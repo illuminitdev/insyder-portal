@@ -15,7 +15,8 @@ import {
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Eyebrow } from "@/components/ui/Eyebrow";
-import { ProcessGuide } from "@/components/guide/ProcessGuide";
+import { nextSetupStep, ProcessGuide } from "@/components/guide/ProcessGuide";
+import { useSetupProgress, type SetupProgress } from "@/components/guide/useSetupProgress";
 import { MonitorsSummary } from "@/components/overview/MonitorsSummary";
 import { getOffer, type Offer } from "@/lib/api/settings";
 import { useWorkspace } from "@/hooks/useWorkspace";
@@ -119,11 +120,45 @@ const ROLE_GUIDE_CONFIGS: Record<string, RoleGuideConfig> = {
   },
 };
 
+/** The tenant admin's guide, pointing at the first step that isn't done yet. */
+function adminGuideConfig(config: RoleGuideConfig, progress: SetupProgress): RoleGuideConfig {
+  const next = nextSetupStep(progress);
+  if (next?.key === "offer" && !progress.websiteAdded) return config;
+  const description =
+    "Insyder monitors the web for companies exhibiting strong buying signals matching your specific services. Completed steps are marked below.";
+  if (!next) {
+    return {
+      ...config,
+      description,
+      primaryAction: { label: "Find prospects", href: "/discover/assign" },
+      cardTitle: "Your workspace is set up",
+      cardDesc: "Every setup step is done. Keep finding companies that show buying signals.",
+    };
+  }
+  if (next.key === "offer") {
+    return {
+      ...config,
+      description,
+      primaryAction: { label: "Finish your targeting", href: next.href },
+      cardTitle: "Your website is added. Finish your targeting next.",
+      cardDesc: "Review what Insyder suggested from your website and apply it, or fill in what you sell yourself.",
+    };
+  }
+  return {
+    ...config,
+    description,
+    primaryAction: { label: next.action, href: next.href },
+    cardTitle: `Next step: ${next.title}`,
+    cardDesc: next.desc,
+  };
+}
+
 /** First-login walkthrough: shown until the user dismisses it, then the role dashboard takes over. */
 function Guide({ workspaceId, onDismiss }: { workspaceId: string; onDismiss: () => void }) {
   const { role } = useWorkspace();
   const [offer, setOffer] = useState<Offer | null>(null);
   const [offerLoaded, setOfferLoaded] = useState(false);
+  const progress = useSetupProgress(workspaceId, role);
 
   useEffect(() => {
     getOffer(workspaceId)
@@ -132,10 +167,11 @@ function Guide({ workspaceId, onDismiss }: { workspaceId: string; onDismiss: () 
       .finally(() => setOfferLoaded(true));
   }, [workspaceId]);
 
-  if (!offerLoaded) return <LoadingState />;
+  if (!offerLoaded || progress === undefined) return <LoadingState />;
 
-  const isConfigured = Boolean(offer?.offering && offer.offering.trim().length > 0);
-  const config = ROLE_GUIDE_CONFIGS[role ?? ""] ?? ROLE_GUIDE_CONFIGS.tenant_admin;
+  const isConfigured = progress ? progress.done.has("offer") : Boolean(offer?.offering.trim());
+  const roleConfig = ROLE_GUIDE_CONFIGS[role ?? ""] ?? ROLE_GUIDE_CONFIGS.tenant_admin;
+  const config = progress ? adminGuideConfig(roleConfig, progress) : roleConfig;
 
   return (
     <div className="space-y-6">
@@ -160,7 +196,7 @@ function Guide({ workspaceId, onDismiss }: { workspaceId: string; onDismiss: () 
       </div>
 
       {/* Role-tailored Process guide walkthrough */}
-      <ProcessGuide role={role} isInitialSetup={!isConfigured} />
+      <ProcessGuide role={role} isInitialSetup={!isConfigured} progress={progress} />
 
       {/* Role-tailored Action card */}
       <Card className="border-l-4 border-l-[var(--brand)]">

@@ -817,7 +817,9 @@ export function buildDraftContent(params: {
       ``,
       `[Evidence review pending: This account does not have reviewed evidence yet. Please review the cited evidence in the Account Brief before sending outreach.]`,
       ``,
-      `We partner with engineering teams on ${cleanOffering || "managed infrastructure"} to support growing compute requirements and streamline operations.`,
+      cleanOffering
+        ? `We partner with engineering teams on ${cleanOffering} to support growing compute requirements and streamline operations.`
+        : `We partner with organizations to support key operational initiatives and growth milestones.`,
       ``,
       `Would you be open to a brief 10-minute conversation next week to exchange perspectives?`,
       ``,

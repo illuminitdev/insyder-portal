@@ -1,11 +1,16 @@
 "use client";
 
+import { Check } from "lucide-react";
 import { PortalLink as Link } from "@/components/layout/PortalLink";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { ROLE_LABELS } from "@/lib/auth/capabilities";
+import { Badge } from "../ui/Badge";
+import type { SetupProgress, SetupStepKey } from "./useSetupProgress";
 
 type GuideStep = {
   num: number;
+  /** Steps whose completion can be checked; the others never show as completed */
+  key?: SetupStepKey;
   title: string;
   badge: string;
   href: string;
@@ -20,96 +25,113 @@ type RoleWorkflow = {
   steps: GuideStep[];
 };
 
+export const TENANT_ADMIN_WORKFLOW: RoleWorkflow = {
+  title: "Tenant Admin Workflow: Setup to Pipeline Oversight",
+  subtitle: "Configure company offerings, manage team access, and oversee the end-to-end sales lifecycle:",
+  steps: [
+    {
+      num: 1,
+      key: "offer",
+      title: "Define What You Sell",
+      badge: "Settings → Offer & targeting",
+      href: "/settings/offer",
+      action: "Configure offerings",
+      desc: "Set your core products and services, target buyer roles, and geographic territory. Insyder uses these as defaults for signal discovery.",
+    },
+    {
+      num: 2,
+      key: "team",
+      title: "Invite Team Members",
+      badge: "Members",
+      href: "/members",
+      action: "Manage team access",
+      desc: "Add your team with role-based access: Researchers (evidence), SDRs (outreach), Reviewers (approvals), Analysts (reports), and Partners (handoffs).",
+    },
+    {
+      num: 3,
+      key: "crm",
+      title: "Connect CRM & Suppressions",
+      badge: "Settings → Connect to CRM",
+      href: "/settings/crm",
+      action: "Connect your CRM",
+      desc: "Connect HubSpot or Salesforce CRM so qualified opportunities sync automatically, and configure domain suppressions to avoid contacting current clients.",
+    },
+    {
+      num: 4,
+      key: "discover",
+      title: "Find Matching Prospects",
+      badge: "Discover → Find & assign",
+      href: "/discover/assign",
+      action: "Start lead discovery",
+      desc: "Select an active signal playbook and run natural-language searches to find companies showing live trigger events (expansions, hiring, migrations).",
+    },
+    {
+      num: 5,
+      key: "qualify",
+      title: "Review Evidence & Qualify",
+      badge: "Accounts → Qualify a lead",
+      href: "/accounts/qualify",
+      action: "Qualify a lead",
+      desc: "Inspect cited web sources, confirm publication dates, and structure a qualification brief with factual basis (use case, timeline, budget).",
+    },
+    {
+      num: 6,
+      key: "accept",
+      title: "Sales Acceptance",
+      badge: "Accounts → Sales acceptance",
+      href: "/accounts/sales-acceptance",
+      action: "Review sales pipeline",
+      desc: "Sales managers review the brief, verify reviewed evidence, assign an accountable SDR owner, and set the next sales action.",
+    },
+    {
+      num: 7,
+      key: "outreach",
+      title: "SDR Outreach & Tasks",
+      badge: "Outreach → Tasks",
+      href: "/outreach/tasks",
+      action: "Manage outreach tasks",
+      desc: "SDRs receive accepted accounts, generate outreach email drafts directly tied to verified evidence, and record task call outcomes.",
+    },
+    {
+      num: 8,
+      key: "handoff",
+      title: "Partner Handoff (Optional)",
+      badge: "Accounts → Pipeline",
+      href: "/accounts/pipeline",
+      action: "Prepare partner handoffs",
+      desc: "If an account needs external fulfillment, sales reviewers can prepare a handoff and share permitted fields with external Partner users.",
+    },
+    {
+      num: 9,
+      title: "Analyze Outcomes & Quotas",
+      badge: "Reports → Outcomes",
+      href: "/reports/outcomes",
+      action: "View analytics & reports",
+      desc: "Analysts and leadership review conversion rates, SDR activity volumes, evidence quality, and research quota consumption in Reports.",
+    },
+  ],
+};
+
+/** The first setup step still to do. Partner handoffs are optional, so they are never "next". */
+export function nextSetupStep(progress: SetupProgress): GuideStep | null {
+  return TENANT_ADMIN_WORKFLOW.steps.find((s) => s.key && s.key !== "handoff" && !progress.done.has(s.key)) ?? null;
+}
+
 export function ProcessGuide({
   isInitialSetup = false,
   role: overrideRole,
+  progress = null,
 }: {
   isInitialSetup?: boolean;
   role?: string | null;
+  /** Which tenant-admin steps are done (null/undefined = not known: no step is marked) */
+  progress?: SetupProgress | null;
 }) {
   const { role: currentRole } = useWorkspace();
   const role = overrideRole ?? currentRole ?? "tenant_admin";
 
   const workflows: Record<string, RoleWorkflow> = {
-    tenant_admin: {
-      title: "Tenant Admin Workflow: Setup to Pipeline Oversight",
-      subtitle: "Configure company offerings, manage team access, and oversee the end-to-end sales lifecycle:",
-      steps: [
-        {
-          num: 1,
-          title: "Define What You Sell",
-          badge: "Settings → Offer & targeting",
-          href: "/settings/offer",
-          action: "Configure offerings",
-          desc: "Set your core products and services, target buyer roles, and geographic territory. Insyder uses these as defaults for signal discovery.",
-          isCurrent: isInitialSetup,
-        },
-        {
-          num: 2,
-          title: "Invite Team Members",
-          badge: "Members",
-          href: "/members",
-          action: "Manage team access",
-          desc: "Add your team with role-based access: Researchers (evidence), SDRs (outreach), Reviewers (approvals), Analysts (reports), and Partners (handoffs).",
-        },
-        {
-          num: 3,
-          title: "Connect CRM & Suppressions",
-          badge: "Settings → Connect to CRM",
-          href: "/settings/crm",
-          action: "Connect your CRM",
-          desc: "Connect HubSpot or Salesforce CRM so qualified opportunities sync automatically, and configure domain suppressions to avoid contacting current clients.",
-        },
-        {
-          num: 4,
-          title: "Find Matching Prospects",
-          badge: "Discover → Find & assign",
-          href: "/discover/assign",
-          action: "Start lead discovery",
-          desc: "Select an active signal playbook and run natural-language searches to find companies showing live trigger events (expansions, hiring, migrations).",
-        },
-        {
-          num: 5,
-          title: "Review Evidence & Qualify",
-          badge: "Accounts → Qualify a lead",
-          href: "/accounts/qualify",
-          action: "Qualify a lead",
-          desc: "Inspect cited web sources, confirm publication dates, and structure a qualification brief with factual basis (use case, timeline, budget).",
-        },
-        {
-          num: 6,
-          title: "Sales Acceptance",
-          badge: "Accounts → Sales acceptance",
-          href: "/accounts/sales-acceptance",
-          action: "Review sales pipeline",
-          desc: "Sales managers review the brief, verify reviewed evidence, assign an accountable SDR owner, and set the next sales action.",
-        },
-        {
-          num: 7,
-          title: "SDR Outreach & Tasks",
-          badge: "Outreach → Tasks",
-          href: "/outreach/tasks",
-          action: "Manage outreach tasks",
-          desc: "SDRs receive accepted accounts, generate outreach email drafts directly tied to verified evidence, and record task call outcomes.",
-        },
-        {
-          num: 8,
-          title: "Partner Handoff (Optional)",
-          badge: "Accounts → Pipeline",
-          href: "/accounts/pipeline",
-          action: "Prepare partner handoffs",
-          desc: "If an account needs external fulfillment, sales reviewers can prepare a handoff and share permitted fields with external Partner users.",
-        },
-        {
-          num: 9,
-          title: "Analyze Outcomes & Quotas",
-          badge: "Reports → Outcomes",
-          href: "/reports/outcomes",
-          action: "View analytics & reports",
-          desc: "Analysts and leadership review conversion rates, SDR activity volumes, evidence quality, and research quota consumption in Reports.",
-        },
-      ],
-    },
+    tenant_admin: TENANT_ADMIN_WORKFLOW,
 
     researcher: {
       title: "Researcher Workflow: Discovery to Qualification",
@@ -362,6 +384,14 @@ export function ProcessGuide({
 
   const currentWorkflow = workflows[role] ?? workflows.tenant_admin;
   const roleLabel = ROLE_LABELS[role] ?? role;
+  const tracked = currentWorkflow === TENANT_ADMIN_WORKFLOW ? progress : null;
+  const nextKey = tracked ? nextSetupStep(tracked)?.key : undefined;
+  const trackable = currentWorkflow.steps.filter((s) => s.key);
+  const steps = currentWorkflow.steps.map((s) => ({
+    ...s,
+    isDone: Boolean(s.key && tracked?.done.has(s.key)),
+    isCurrent: tracked ? Boolean(s.key && s.key === nextKey) : s.isCurrent,
+  }));
 
   return (
     <div className="rounded-[10px] border border-[var(--line)] bg-white p-6 shadow-xs">
@@ -371,6 +401,11 @@ export function ProcessGuide({
           <span className="rounded bg-[var(--chip-bg)] px-2 py-0.5 text-[11px] font-semibold text-[var(--foreground)]">
             {roleLabel}
           </span>
+          {tracked ? (
+            <Badge tone="green">
+              {tracked.done.size} of {trackable.length} completed
+            </Badge>
+          ) : null}
         </div>
         <p className="mt-1 text-xs text-[var(--muted)]">{currentWorkflow.subtitle}</p>
       </div>
@@ -382,26 +417,33 @@ export function ProcessGuide({
             : "sm:grid-cols-2 lg:grid-cols-3"
         }`}
       >
-        {currentWorkflow.steps.map((s) => (
+        {steps.map((s) => (
           <Link
             key={s.num}
             href={s.href}
             className={`group flex flex-col justify-between rounded-[10px] p-4.5 transition-all duration-150 ${
-              s.isCurrent
-                ? "border-2 border-[var(--brand)] bg-[var(--card)] shadow-xs"
-                : "border border-[var(--line)] bg-[var(--card)] hover:border-[var(--brand-active)] hover:shadow-xs"
+              s.isDone
+                ? "border border-emerald-300 bg-emerald-50/60 hover:border-emerald-500 hover:shadow-xs"
+                : s.isCurrent
+                  ? "border-2 border-[var(--brand)] bg-[var(--card)] shadow-xs"
+                  : "border border-[var(--line)] bg-[var(--card)] hover:border-[var(--brand-active)] hover:shadow-xs"
             }`}
           >
             <div>
-              <span
-                className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
-                  s.isCurrent
-                    ? "bg-[var(--brand)] text-[var(--on-brand)] shadow-2xs"
-                    : "bg-[var(--chip-bg)] text-[var(--foreground)]"
-                }`}
-              >
-                {s.num}
-              </span>
+              <div className="flex items-center justify-between gap-2">
+                <span
+                  className={`flex h-6 w-6 items-center justify-center rounded-full text-xs font-bold ${
+                    s.isDone
+                      ? "bg-emerald-600 text-white"
+                      : s.isCurrent
+                        ? "bg-[var(--brand)] text-[var(--on-brand)] shadow-2xs"
+                        : "bg-[var(--chip-bg)] text-[var(--foreground)]"
+                  }`}
+                >
+                  {s.isDone ? <Check size={14} strokeWidth={3} aria-hidden /> : s.num}
+                </span>
+                {s.isDone ? <Badge tone="green">Completed</Badge> : tracked && s.isCurrent ? <Badge tone="amber">Next step</Badge> : null}
+              </div>
 
               <div className="mt-3">
                 <span className="inline-block rounded bg-[var(--chip-bg)] px-2 py-0.5 text-[11px] font-medium text-[var(--muted)]">
