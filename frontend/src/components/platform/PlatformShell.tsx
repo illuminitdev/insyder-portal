@@ -7,6 +7,7 @@ import {
   Building2,
   CalendarCheck,
   ChevronRight,
+  Inbox,
   Shapes,
   LayoutDashboard,
   LogOut,
@@ -28,6 +29,8 @@ import { InsyderMark } from "@/components/common/InsyderLogo";
 import { PlatformBell } from "./PlatformBell";
 import { useActiveInterval } from "@/hooks/useActiveInterval";
 import { useSidebarCollapsed } from "@/hooks/useSidebarCollapsed";
+import { useUnreadSupport } from "@/hooks/useUnreadSupport";
+import { platformSupport } from "@/lib/api/support";
 
 const NAV: Array<{ key: string; href: string; label: string; Icon: LucideIcon; exact?: boolean }> = [
   { key: "overview", href: "/platform", label: "Overview", Icon: LayoutDashboard, exact: true },
@@ -36,6 +39,7 @@ const NAV: Array<{ key: string; href: string; label: string; Icon: LucideIcon; e
   { key: "users", href: "/platform/users", label: "Users", Icon: Users },
   { key: "access-requests", href: "/platform/access-requests", label: "Access requests", Icon: UserPlus },
   { key: "demo-requests", href: "/platform/demo-requests", label: "Demo requests", Icon: CalendarCheck },
+  { key: "inbox", href: "/platform/inbox", label: "Inbox", Icon: Inbox },
   { key: "settings", href: "/platform/settings", label: "Settings", Icon: Settings },
 ];
 
@@ -52,6 +56,8 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
   const [pendingRequests, setPendingRequests] = useState(0);
   // New "Book a demo" submissions, shown as a count on the "Demo requests" nav item
   const [newDemoRequests, setNewDemoRequests] = useState(0);
+  // Unread messages from tenant admins, shown as a count on the "Inbox" nav item
+  const unreadInbox = useUnreadSupport(user ? platformSupport : null);
 
   const refreshPending = () => {
     void listAccessRequests("pending")
@@ -208,7 +214,9 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
                       ? { n: pendingRequests, label: "pending" }
                       : item.href === "/platform/demo-requests"
                         ? { n: newDemoRequests, label: "new" }
-                        : null;
+                        : item.href === "/platform/inbox"
+                          ? { n: unreadInbox, label: "unread" }
+                          : null;
                   return badge && badge.n > 0 ? (
                     <span
                       className="ml-auto rounded-full bg-[var(--brand-active)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white"

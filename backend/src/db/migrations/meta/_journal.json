@@ -218,6 +218,13 @@
       "when": 1795300000000,
       "tag": "0030_add_email_messages",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "7",
+      "when": 1795400000000,
+      "tag": "0031_add_support_tickets",
+      "breakpoints": true
     }
   ]
 }

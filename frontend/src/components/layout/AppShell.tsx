@@ -1,14 +1,16 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Check, ChevronRight, ChevronsUpDown, CircleHelp, LogOut, Menu, PanelLeftClose, PanelLeftOpen, UserRound, X } from "lucide-react";
+import { Check, ChevronRight, ChevronsUpDown, CircleHelp, LogOut, Menu, MessageSquareText, PanelLeftClose, PanelLeftOpen, UserRound, X } from "lucide-react";
 import { logout, type WorkspaceMembership } from "../../lib/auth/session";
 import { ROLE_LABELS } from "../../lib/auth/capabilities";
+import { workspaceSupport } from "../../lib/api/support";
 import { useWorkspace } from "../../hooks/useWorkspace";
 import { useWorkspaceBranding } from "@/lib/branding";
 import { useSidebarCollapsed } from "@/hooks/useSidebarCollapsed";
+import { useUnreadSupport } from "@/hooks/useUnreadSupport";
 import { SubNav } from "../ui/SubNav";
 import { AttentionBell } from "./AttentionBell";
 import { CrmStatusChip } from "./CrmStatusChip";
@@ -49,6 +51,7 @@ export function getNavIconAnimation(key: string): string {
       // Gear spin
       return "group-hover:rotate-90 group-hover:scale-110 group-hover:duration-500";
     case "leads":
+    case "inbox":
     case "shared":
       return "group-hover:-translate-y-1 group-hover:scale-110";
     case "review":
@@ -70,6 +73,10 @@ export function AppShell({ children }: { children: React.ReactNode }) {
   const { can, role, user, workspaceName, workspaces, workspaceId, selectWorkspace } = useWorkspace();
   // The workspace's white label colours, if its tenant admin set any
   useWorkspaceBranding(workspaceId);
+  // Tenant admins: unread member messages, shown as a count on "Inbox"
+  const unreadInbox = useUnreadSupport(
+    useMemo(() => (workspaceId && can("manage_membership") ? workspaceSupport(workspaceId) : null), [workspaceId, can]),
+  );
   // Each role has its own portal and menu; links stay inside it
   const portal = portalForRole(role) ?? PORTALS.analyst;
   const sections = visibleSections(portal, can);
@@ -230,6 +237,14 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   }`}
                 />
                 <span className="transition-transform duration-200 group-hover:translate-x-0.5">{item.label}</span>
+                {item.key === "inbox" && unreadInbox > 0 ? (
+                  <span
+                    className="ml-auto rounded-full bg-[var(--brand-active)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--on-accent)]"
+                    aria-label={`${unreadInbox} unread`}
+                  >
+                    {unreadInbox}
+                  </span>
+                ) : null}
               </Link>
             );
           })}
@@ -355,6 +370,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
               roleLabel={ROLE_LABELS[role ?? ""] ?? role ?? ""}
               helpHref={`${portal.prefix}/settings/how-it-works`}
               profileHref={`${portal.prefix}/settings/profile`}
+              contactHref={`${portal.prefix}/settings/contact`}
               onLogout={() => {
                 void logout().catch(() => undefined);
                 router.replace("/login");
@@ -386,6 +402,7 @@ export function AccountMenu({
   roleLabel,
   helpHref,
   profileHref,
+  contactHref,
   onLogout,
 }: {
   initials: string;
@@ -394,6 +411,8 @@ export function AccountMenu({
   /** Omitted: no "How it works" link (e.g. the platform console) */
   helpHref?: string;
   profileHref: string;
+  /** Omitted for the platform admin: there is nobody above them to write to */
+  contactHref?: string;
   onLogout: () => void;
 }) {
   const [open, setOpen] = useState(false);
@@ -446,6 +465,11 @@ export function AccountMenu({
           {helpHref ? (
             <Link role="menuitem" href={helpHref} className={item}>
               <CircleHelp size={16} aria-hidden /> How it works
+            </Link>
+          ) : null}
+          {contactHref ? (
+            <Link role="menuitem" href={contactHref} className={item}>
+              <MessageSquareText size={16} aria-hidden /> Contact
             </Link>
           ) : null}
           <button role="menuitem" type="button" onClick={onLogout} className={item}>

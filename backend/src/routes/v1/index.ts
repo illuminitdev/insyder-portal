@@ -27,6 +27,7 @@ import { demoRequestRoutes } from "./demoRequests.js";
 import { billingRoutes } from "./billing.js";
 import { mailboxRoutes } from "./mailboxes.js";
 import { emailRoutes } from "./emails.js";
+import { supportRoutes } from "./support.js";
 
 export async function v1Routes(app: FastifyInstance) {
   await authRoutes(app);
@@ -57,4 +58,5 @@ export async function v1Routes(app: FastifyInstance) {
   await demoRequestRoutes(app);
   await mailboxRoutes(app);
   await emailRoutes(app);
+  await supportRoutes(app);
 }
