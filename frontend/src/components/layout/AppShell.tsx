@@ -55,6 +55,7 @@ export function getNavIconAnimation(key: string): string {
     case "shared":
       return "group-hover:-translate-y-1 group-hover:scale-110";
     case "review":
+    case "blog":
       return "group-hover:rotate-6 group-hover:scale-110";
     case "work":
     case "demo-requests":
