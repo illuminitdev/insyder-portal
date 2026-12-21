@@ -7,6 +7,7 @@ import {
   Building2,
   CalendarCheck,
   ChevronRight,
+  FileText,
   Shapes,
   LayoutDashboard,
   LogOut,
@@ -36,6 +37,7 @@ const NAV: Array<{ key: string; href: string; label: string; Icon: LucideIcon; e
   { key: "users", href: "/platform/users", label: "Users", Icon: Users },
   { key: "access-requests", href: "/platform/access-requests", label: "Access requests", Icon: UserPlus },
   { key: "demo-requests", href: "/platform/demo-requests", label: "Demo requests", Icon: CalendarCheck },
+  { key: "blog", href: "/platform/blog", label: "Blog", Icon: FileText },
   { key: "settings", href: "/platform/settings", label: "Settings", Icon: Settings },
 ];
 
