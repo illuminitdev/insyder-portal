@@ -7,20 +7,23 @@ import {
   createBlogTopic,
   deleteAdminBlogPost,
   deleteBlogTopic,
+  getBlogDiscoveryProfile,
   getBlogSettings,
   listAdminBlogPosts,
   listBlogTopics,
   updateAdminBlogPost,
+  updateBlogDiscoveryProfile,
   updateBlogSettings,
   updateBlogTopic,
 } from "../../services/blog.js";
 import { listBlogAutomationLogs, runBlogAutomation } from "../../services/blogAutomation.js";
 import {
-  createBlogRssFeed,
-  deleteBlogRssFeed,
-  listBlogRssFeeds,
-  updateBlogRssFeed,
-} from "../../services/blogRss.js";
+  discoverBlogTopics,
+  generateBlogFromTopic,
+  regenerateBlogPost,
+  regenerateBlogSection,
+  rerunPostQualityReview,
+} from "../../services/blogTopicsAi.js";
 
 const postBodySchema = z.object({
   title: z.string().trim().min(1, "Title is required").max(220),
@@ -79,6 +82,28 @@ export async function adminBlogRoutes(app: FastifyInstance) {
     return deleteAdminBlogPost(id);
   });
 
+  app.post("/v1/admin/blog/:id/review", adminOnly, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    return rerunPostQualityReview(id);
+  });
+
+  app.post("/v1/admin/blog/:id/regenerate", adminOnly, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const body = z.object({ instruction: z.string().trim().max(1000).optional() }).parse(req.body ?? {});
+    return regenerateBlogPost(id, body.instruction);
+  });
+
+  app.post("/v1/admin/blog/:id/regenerate-section", adminOnly, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    const body = z
+      .object({
+        sectionHeading: z.string().trim().min(1, "Section heading is required").max(220),
+        instruction: z.string().trim().max(1000).optional(),
+      })
+      .parse(req.body ?? {});
+    return regenerateBlogSection(id, body.sectionHeading, body.instruction);
+  });
+
   // ── Topics Queue ───────────────────────────────────────────────────────────
 
   app.get("/v1/admin/blog/topics", adminOnly, async () => listBlogTopics());
@@ -104,6 +129,33 @@ export async function adminBlogRoutes(app: FastifyInstance) {
     return deleteBlogTopic(id);
   });
 
+  app.post("/v1/admin/blog/topics/discover", adminOnly, async (req) => {
+    const body = z
+      .object({
+        focus: z.string().trim().max(200).optional(),
+        count: z.coerce.number().int().min(1).max(10).default(5),
+        includeKeywords: z.array(z.string().trim().max(80)).max(15).optional(),
+        excludeKeywords: z.array(z.string().trim().max(80)).max(15).optional(),
+      })
+      .parse(req.body ?? {});
+    return discoverBlogTopics(body);
+  });
+
+  app.post("/v1/admin/blog/topics/:id/approve", adminOnly, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    return updateBlogTopic(id, { status: "approved" });
+  });
+
+  app.post("/v1/admin/blog/topics/:id/reject", adminOnly, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    return updateBlogTopic(id, { status: "rejected" });
+  });
+
+  app.post("/v1/admin/blog/topics/:id/generate", adminOnly, async (req) => {
+    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
+    return generateBlogFromTopic(id);
+  });
+
   // ── Automation Settings & Manual Trigger ───────────────────────────────────
 
   app.get("/v1/admin/blog/settings", adminOnly, async () => getBlogSettings());
@@ -118,47 +170,34 @@ export async function adminBlogRoutes(app: FastifyInstance) {
     return updateBlogSettings(body);
   });
 
-  app.post("/v1/admin/blog/run-automation", adminOnly, async (req) => {
-    const body = z.object({ feedId: z.string().uuid().optional() }).parse(req.body ?? {});
-    return runBlogAutomation({ forceOne: true, trigger: "manual", feedId: body.feedId });
+  app.post("/v1/admin/blog/run-automation", adminOnly, async () => {
+    return runBlogAutomation({ forceOne: true, trigger: "manual" });
   });
 
   app.get("/v1/admin/blog/logs", adminOnly, async () => {
     return listBlogAutomationLogs(50);
   });
 
-  // ── RSS Feeds (Curated Content Source) ───────────────────────────────────
+  // ── Discovery Business & SEO Profile ───────────────────────────────────────
 
-  app.get("/v1/admin/blog/feeds", adminOnly, async () => listBlogRssFeeds());
+  app.get("/v1/admin/blog/discovery-profile", adminOnly, async () => getBlogDiscoveryProfile());
 
-  app.post("/v1/admin/blog/feeds", adminOnly, async (req, reply) => {
+  app.patch("/v1/admin/blog/discovery-profile", adminOnly, async (req) => {
     const body = z
       .object({
-        name: z.string().trim().min(1, "Feed name is required").max(120),
-        url: z.string().trim().url("Enter a valid feed URL").max(500),
-        category: z.string().trim().max(80).nullable().optional(),
+        websiteName: z.string().trim().min(1).max(120).optional(),
+        websiteDescription: z.string().trim().min(1).max(1000).optional(),
+        industry: z.string().trim().min(1).max(200).optional(),
+        productsServices: z.string().trim().min(1).max(1000).optional(),
+        targetAudience: z.string().trim().min(1).max(500).optional(),
+        primaryKeywords: z.array(z.string().trim().max(80)).max(20).optional(),
+        secondaryKeywords: z.array(z.string().trim().max(80)).max(20).optional(),
+        includedKeywords: z.array(z.string().trim().max(80)).max(20).optional(),
+        excludedKeywords: z.array(z.string().trim().max(80)).max(20).optional(),
+        categories: z.array(z.string().trim().max(80)).max(20).optional(),
+        geography: z.string().trim().max(150).optional(),
       })
       .parse(req.body);
-    const created = await createBlogRssFeed(body);
-    reply.status(201);
-    return created;
-  });
-
-  app.patch("/v1/admin/blog/feeds/:id", adminOnly, async (req) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    const body = z
-      .object({
-        name: z.string().trim().min(1).max(120).optional(),
-        url: z.string().trim().url().max(500).optional(),
-        category: z.string().trim().max(80).nullable().optional(),
-        enabled: z.boolean().optional(),
-      })
-      .parse(req.body);
-    return updateBlogRssFeed(id, body);
-  });
-
-  app.delete("/v1/admin/blog/feeds/:id", adminOnly, async (req) => {
-    const { id } = z.object({ id: z.string().uuid() }).parse(req.params);
-    return deleteBlogRssFeed(id);
+    return updateBlogDiscoveryProfile(body);
   });
 }
