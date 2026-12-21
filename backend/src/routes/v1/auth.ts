@@ -14,6 +14,7 @@ import {
 import { authenticateRequired } from "../../middleware/authenticate.js";
 import { forbidden, rateLimited, unauthorized, validationError } from "../../utils/errors.js";
 import { accessRequestStatusForLogin, submitAccessRequest } from "../../services/accessRequests.js";
+import { requestPasswordHelp } from "../../services/support.js";
 import { isProduction } from "../../config/env.js";
 
 const LOGIN_WINDOW_MS = 15 * 60 * 1000;
@@ -44,16 +45,18 @@ function recordFailure(key: string) {
 
 const REQUEST_WINDOW_MS = 60 * 60 * 1000;
 const REQUEST_MAX_PER_IP = 5;
+/** Higher: a whole office can share one IP, and each account has at most one open request anyway */
+const PASSWORD_HELP_MAX_PER_IP = 20;
 const requestsByIp = new Map<string, { count: number; firstAt: number }>();
 
-/** Per-IP cap on access requests (in-process), so the public form can't be used to flood the queue. */
-function throttleAccessRequest(ip: string) {
-  const entry = requestsByIp.get(ip);
+/** Per-IP cap on a public form (in-process), so it can't be used to flood the queue. */
+function throttlePublicForm(key: string, max: number) {
+  const entry = requestsByIp.get(key);
   if (!entry || Date.now() - entry.firstAt > REQUEST_WINDOW_MS) {
-    requestsByIp.set(ip, { count: 1, firstAt: Date.now() });
+    requestsByIp.set(key, { count: 1, firstAt: Date.now() });
     return;
   }
-  if (entry.count >= REQUEST_MAX_PER_IP) throw rateLimited("Too many requests from this network. Try again later.");
+  if (entry.count >= max) throw rateLimited("Too many requests from this network. Try again later.");
   entry.count++;
 }
 
@@ -69,8 +72,24 @@ export async function authRoutes(app: FastifyInstance) {
         password: z.string().min(8, "Password must be at least 8 characters").max(200),
       })
       .parse(req.body);
-    throttleAccessRequest(req.ip);
+    throttlePublicForm(`access|${req.ip}`, REQUEST_MAX_PER_IP);
     await submitAccessRequest(body);
+    return { ok: true };
+  });
+
+  /**
+   * Public "Reset password": asks the person's admin for help. Always answers the same, so it can't be
+   * used to find out which emails have an account.
+   */
+  app.post("/v1/auth/password-help", async (req) => {
+    const body = z
+      .object({
+        email: z.string().trim().email("Enter a valid email").max(320),
+        note: z.string().trim().max(500, "Keep the note under 500 characters").optional(),
+      })
+      .parse(req.body);
+    throttlePublicForm(`password|${req.ip}`, PASSWORD_HELP_MAX_PER_IP);
+    await requestPasswordHelp(body.email, body.note);
     return { ok: true };
   });
 
