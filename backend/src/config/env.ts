@@ -54,6 +54,10 @@ const envSchema = z.object({
   MONITOR_DAILY_TIME_UTC: z.string().optional(),
   /** Shared secret to purge the marketing site's ISR blog cache (POST /api/blog/revalidate) */
   BLOG_REVALIDATE_SECRET: z.string().optional().default(""),
+  /** Google Gemini API key (Google AI Studio) for AI blog topic evaluation and generation */
+  GEMINI_API_KEY: z.string().optional().default(""),
+  /** Gemini model name (default gemini-3.5-flash-lite) */
+  GEMINI_MODEL: z.string().optional().default("gemini-3.5-flash-lite"),
 });
 
 export type Env = z.infer<typeof envSchema>;
