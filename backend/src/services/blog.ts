@@ -1,7 +1,8 @@
-import { and, arrayContains, arrayOverlaps, asc, desc, eq, ilike, lte, ne, notInArray, or, sql } from "drizzle-orm";
+import { and, arrayContains, arrayOverlaps, asc, desc, eq, ilike, inArray, lte, ne, notInArray, or, sql } from "drizzle-orm";
 import { getEnv, marketingSiteUrl } from "../config/env.js";
 import { getDb } from "../db/client.js";
 import {
+  blogDiscoveryProfile,
   blogPosts,
   blogSettings,
   blogTopics,
@@ -69,12 +70,15 @@ function toSummary(row: typeof blogPosts.$inferSelect) {
   };
 }
 
-function toAdminPost(row: typeof blogPosts.$inferSelect) {
+export function toAdminPost(row: typeof blogPosts.$inferSelect) {
   return {
     ...toSummary(row),
     contentMd: row.contentMd,
     seoTitle: row.seoTitle,
     seoDescription: row.seoDescription,
+    seoMeta: row.seoMeta ?? null,
+    researchSources: row.researchSources ?? null,
+    qualityReview: row.qualityReview ?? null,
     status: row.status,
     source: row.source,
     scheduledFor: row.scheduledFor ? row.scheduledFor.toISOString() : null,
@@ -361,6 +365,12 @@ export async function updateAdminBlogPost(id: string, input: Partial<AdminBlogPo
   if (existing.status === "published" || updated!.status === "published") {
     void revalidateMarketingBlog(updated!.slug);
   }
+  if (updated!.status === "published") {
+    await db
+      .update(blogTopics)
+      .set({ status: "published" })
+      .where(eq(blogTopics.usedPostId, id));
+  }
   return toAdminPost(updated!);
 }
 
@@ -378,33 +388,110 @@ export async function deleteAdminBlogPost(id: string) {
 
 // ── Admin Blog Topics & Settings ─────────────────────────────────────────────
 
+function normalizeTopicStatus(raw: BlogTopicStatus, linkedPostStatus?: BlogPostStatus | null): BlogTopicStatus {
+  if (linkedPostStatus === "published" || raw === "published") return "published";
+  if (raw === "used") return "generated";
+  if (raw === "skipped") return "rejected";
+  return raw;
+}
+
+function toTopicDto(
+  r: typeof blogTopics.$inferSelect,
+  linkedPost?: { id: string; title: string; slug: string; status: BlogPostStatus; qualityScore: number | null } | null,
+) {
+  return {
+    id: r.id,
+    topic: r.topic,
+    description: r.description,
+    targetKeyword: r.targetKeyword,
+    secondaryKeywords: r.secondaryKeywords ?? [],
+    category: r.category,
+    angle: r.angle,
+    relevanceReason: r.relevanceReason,
+    targetAudience: r.targetAudience,
+    searchIntent: r.searchIntent,
+    contentOpportunity: r.contentOpportunity,
+    relevanceScore: r.relevanceScore,
+    scoreBreakdown: r.scoreBreakdown ?? null,
+    supportingUrls: r.supportingUrls ?? [],
+    researchSources: r.researchSources ?? [],
+    outline: r.outline ?? [],
+    priority: r.priority,
+    status: normalizeTopicStatus(r.status, linkedPost?.status ?? null),
+    usedPostId: r.usedPostId,
+    usedPost: linkedPost ?? null,
+    createdAt: r.createdAt.toISOString(),
+  };
+}
+
 export async function listBlogTopics() {
   const db = getDb();
   const rows = await db
     .select()
     .from(blogTopics)
-    .orderBy(asc(blogTopics.status), desc(blogTopics.priority), asc(blogTopics.createdAt));
+    .orderBy(desc(blogTopics.createdAt));
+
+  const postIds = rows.map((r) => r.usedPostId).filter((id): id is string => Boolean(id));
+  const postMap = new Map<
+    string,
+    { id: string; title: string; slug: string; status: BlogPostStatus; qualityScore: number | null }
+  >();
+  if (postIds.length > 0) {
+    const linked = await db
+      .select({
+        id: blogPosts.id,
+        title: blogPosts.title,
+        slug: blogPosts.slug,
+        status: blogPosts.status,
+        qualityReview: blogPosts.qualityReview,
+      })
+      .from(blogPosts)
+      .where(inArray(blogPosts.id, postIds));
+    for (const p of linked) {
+      const qr = p.qualityReview as { overallScore?: number } | null;
+      postMap.set(p.id, {
+        id: p.id,
+        title: p.title,
+        slug: p.slug,
+        status: p.status,
+        qualityScore: typeof qr?.overallScore === "number" ? qr.overallScore : null,
+      });
+    }
+  }
 
   return {
-    topics: rows.map((r) => ({
-      id: r.id,
-      topic: r.topic,
-      targetKeyword: r.targetKeyword,
-      category: r.category,
-      angle: r.angle,
-      priority: r.priority,
-      status: r.status,
-      usedPostId: r.usedPostId,
-      createdAt: r.createdAt.toISOString(),
-    })),
+    topics: rows.map((r) => toTopicDto(r, r.usedPostId ? postMap.get(r.usedPostId) ?? null : null)),
   };
 }
 
 export async function createBlogTopic(input: {
   topic: string;
+  description?: string | null;
   targetKeyword?: string | null;
+  secondaryKeywords?: string[];
   category?: string | null;
   angle?: string | null;
+  relevanceReason?: string | null;
+  targetAudience?: string | null;
+  searchIntent?: string | null;
+  contentOpportunity?: string | null;
+  relevanceScore?: number;
+  scoreBreakdown?: {
+    nicheRelevance: number;
+    audienceRelevance: number;
+    serviceRelevance: number;
+    contentOpportunity: number;
+    researchQuality: number;
+  } | null;
+  supportingUrls?: string[];
+  researchSources?: Array<{
+    title: string;
+    url: string;
+    publisher?: string | null;
+    publishedDate?: string | null;
+    snippet?: string;
+  }> | null;
+  outline?: string[];
   priority?: number;
 }) {
   const db = getDb();
@@ -412,25 +499,26 @@ export async function createBlogTopic(input: {
     .insert(blogTopics)
     .values({
       topic: input.topic.trim(),
+      description: input.description?.trim() || null,
       targetKeyword: input.targetKeyword?.trim() || null,
+      secondaryKeywords: input.secondaryKeywords ?? [],
       category: input.category?.trim() || null,
       angle: input.angle?.trim() || null,
+      relevanceReason: input.relevanceReason?.trim() || null,
+      targetAudience: input.targetAudience?.trim() || null,
+      searchIntent: input.searchIntent?.trim() || null,
+      contentOpportunity: input.contentOpportunity?.trim() || null,
+      relevanceScore: input.relevanceScore ?? 0,
+      scoreBreakdown: input.scoreBreakdown ?? null,
+      supportingUrls: input.supportingUrls ?? [],
+      researchSources: input.researchSources ?? null,
+      outline: input.outline ?? [],
       priority: input.priority ?? 0,
       status: "pending",
     })
     .returning();
 
-  return {
-    id: created!.id,
-    topic: created!.topic,
-    targetKeyword: created!.targetKeyword,
-    category: created!.category,
-    angle: created!.angle,
-    priority: created!.priority,
-    status: created!.status,
-    usedPostId: created!.usedPostId,
-    createdAt: created!.createdAt.toISOString(),
-  };
+  return toTopicDto(created!);
 }
 
 export async function updateBlogTopic(
@@ -462,17 +550,7 @@ export async function updateBlogTopic(
     .where(eq(blogTopics.id, id))
     .returning();
 
-  return {
-    id: updated!.id,
-    topic: updated!.topic,
-    targetKeyword: updated!.targetKeyword,
-    category: updated!.category,
-    angle: updated!.angle,
-    priority: updated!.priority,
-    status: updated!.status,
-    usedPostId: updated!.usedPostId,
-    createdAt: updated!.createdAt.toISOString(),
-  };
+  return toTopicDto(updated!);
 }
 
 export async function deleteBlogTopic(id: string) {
@@ -511,4 +589,85 @@ export async function updateBlogSettings(input: { autoPublish?: boolean; dailyLi
       set: { autoPublish, dailyLimit, updatedAt: new Date() },
     });
   return { autoPublish, dailyLimit };
+}
+
+export async function getBlogDiscoveryProfile() {
+  const db = getDb();
+  const [row] = await db
+    .select()
+    .from(blogDiscoveryProfile)
+    .where(eq(blogDiscoveryProfile.id, "default"))
+    .limit(1);
+  if (row) {
+    return {
+      websiteName: row.websiteName,
+      websiteDescription: row.websiteDescription,
+      industry: row.industry,
+      productsServices: row.productsServices,
+      targetAudience: row.targetAudience,
+      primaryKeywords: row.primaryKeywords ?? [],
+      secondaryKeywords: row.secondaryKeywords ?? [],
+      includedKeywords: row.includedKeywords ?? [],
+      excludedKeywords: row.excludedKeywords ?? [],
+      categories: row.categories ?? [],
+      geography: row.geography,
+    };
+  }
+  const [created] = await db
+    .insert(blogDiscoveryProfile)
+    .values({ id: "default" })
+    .onConflictDoNothing()
+    .returning();
+  return {
+    websiteName: created?.websiteName ?? "Insyder",
+    websiteDescription: created?.websiteDescription ?? "",
+    industry: created?.industry ?? "",
+    productsServices: created?.productsServices ?? "",
+    targetAudience: created?.targetAudience ?? "",
+    primaryKeywords: created?.primaryKeywords ?? [],
+    secondaryKeywords: created?.secondaryKeywords ?? [],
+    includedKeywords: created?.includedKeywords ?? [],
+    excludedKeywords: created?.excludedKeywords ?? [],
+    categories: created?.categories ?? [],
+    geography: created?.geography ?? "Global",
+  };
+}
+
+export async function updateBlogDiscoveryProfile(input: {
+  websiteName?: string;
+  websiteDescription?: string;
+  industry?: string;
+  productsServices?: string;
+  targetAudience?: string;
+  primaryKeywords?: string[];
+  secondaryKeywords?: string[];
+  includedKeywords?: string[];
+  excludedKeywords?: string[];
+  categories?: string[];
+  geography?: string;
+}) {
+  const db = getDb();
+  const cur = await getBlogDiscoveryProfile();
+  const next = {
+    websiteName: input.websiteName?.trim() || cur.websiteName,
+    websiteDescription: input.websiteDescription?.trim() || cur.websiteDescription,
+    industry: input.industry?.trim() || cur.industry,
+    productsServices: input.productsServices?.trim() || cur.productsServices,
+    targetAudience: input.targetAudience?.trim() || cur.targetAudience,
+    primaryKeywords: input.primaryKeywords ?? cur.primaryKeywords,
+    secondaryKeywords: input.secondaryKeywords ?? cur.secondaryKeywords,
+    includedKeywords: input.includedKeywords ?? cur.includedKeywords,
+    excludedKeywords: input.excludedKeywords ?? cur.excludedKeywords,
+    categories: input.categories ?? cur.categories,
+    geography: input.geography?.trim() || cur.geography,
+    updatedAt: new Date(),
+  };
+  await db
+    .insert(blogDiscoveryProfile)
+    .values({ id: "default", ...next })
+    .onConflictDoUpdate({
+      target: blogDiscoveryProfile.id,
+      set: next,
+    });
+  return getBlogDiscoveryProfile();
 }

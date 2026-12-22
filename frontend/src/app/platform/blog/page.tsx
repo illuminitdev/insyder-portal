@@ -2,16 +2,26 @@
 
 import { useCallback, useEffect, useState } from "react";
 import {
+  AlertTriangle,
+  BookOpen,
   Calendar,
+  Check,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
   ExternalLink,
   Eye,
   FileText,
   History,
   Pencil,
   Plus,
-  Rss,
+  RefreshCw,
   Search,
+  Settings2,
+  SkipForward,
+  Sparkles,
   Trash2,
+  X,
 } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { LoadingState } from "@/components/common/LoadingState";
@@ -22,26 +32,37 @@ import { Button } from "@/components/ui/Button";
 import { Modal } from "@/components/ui/Modal";
 import { formatDate } from "@/lib/utils/dates";
 import {
+  approveBlogTopic,
   createAdminBlogPost,
-  createBlogRssFeed,
+  createBlogTopic,
   deleteAdminBlogPost,
-  deleteBlogRssFeed,
+  deleteBlogTopic,
+  discoverBlogTopics,
+  generateBlogFromTopic,
   getBlogAutomationLogs,
+  getBlogDiscoveryProfile,
   getBlogSettings,
   listAdminBlogPosts,
-  listBlogRssFeeds,
+  listBlogTopics,
+  regenerateBlogPost,
+  regenerateBlogSection,
+  rejectBlogTopic,
+  rerunPostQualityReview,
   runBlogAutomationNow,
   updateAdminBlogPost,
-  updateBlogRssFeed,
+  updateBlogDiscoveryProfile,
   updateBlogSettings,
+  updateBlogTopic,
   type AdminBlogPost,
   type AdminBlogPostInput,
   type BlogAutomationLog,
   type BlogAutomationLogsSummary,
+  type BlogDiscoveryProfile,
   type BlogPostSource,
   type BlogPostStatus,
-  type BlogRssFeed,
   type BlogSettings,
+  type BlogTopic,
+  type BlogTopicStatus,
 } from "@/lib/api/blog";
 
 const STATUS_BADGE: Record<BlogPostStatus, { tone: "default" | "blue" | "green" | "amber"; label: string }> = {
@@ -50,6 +71,26 @@ const STATUS_BADGE: Record<BlogPostStatus, { tone: "default" | "blue" | "green" 
   published: { tone: "green", label: "Published" },
   archived: { tone: "default", label: "Archived" },
 };
+
+const TOPIC_BADGE: Record<BlogTopicStatus, { tone: "amber" | "green" | "blue" | "default"; label: string }> = {
+  pending: { tone: "amber", label: "Pending Review" },
+  approved: { tone: "blue", label: "Approved" },
+  rejected: { tone: "default", label: "Rejected" },
+  generating: { tone: "amber", label: "Generating" },
+  generated: { tone: "green", label: "Generated" },
+  published: { tone: "green", label: "Published" },
+  used: { tone: "green", label: "Generated" },
+  skipped: { tone: "default", label: "Rejected" },
+};
+
+function extractMarkdownSections(md: string): string[] {
+  const headings: string[] = [];
+  for (const line of md.split(/\r?\n/)) {
+    const m = /^##\s+(.+)$/.exec(line.trim());
+    if (m && m[1]) headings.push(m[1].trim());
+  }
+  return headings;
+}
 
 function toSlug(s: string): string {
   return s
@@ -137,13 +178,13 @@ const EMPTY_FORM: AdminBlogPostInput = {
 };
 
 export default function PlatformBlogPage() {
-  const [tab, setTab] = useState<"posts" | "feeds" | "logs">("posts");
+  const [tab, setTab] = useState<"posts" | "topics" | "logs">("posts");
   const [statusFilter, setStatusFilter] = useState<BlogPostStatus | "all">("all");
   const [sourceFilter, setSourceFilter] = useState<BlogPostSource | "all">("all");
   const [search, setSearch] = useState("");
 
   const [postsData, setPostsData] = useState<Awaited<ReturnType<typeof listAdminBlogPosts>> | null>(null);
-  const [feeds, setFeeds] = useState<BlogRssFeed[]>([]);
+  const [topics, setTopics] = useState<BlogTopic[]>([]);
   const [logsSummary, setLogsSummary] = useState<BlogAutomationLogsSummary>({
     totalRuns: 0,
     cronRuns: 0,
@@ -156,22 +197,42 @@ export default function PlatformBlogPage() {
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  // RSS Feed Add Form
-  const [feedName, setFeedName] = useState("");
-  const [feedUrl, setFeedUrl] = useState("");
-  const [feedCategory, setFeedCategory] = useState("");
-  const [addingFeed, setAddingFeed] = useState(false);
+  // Topic Discovery & Business Profile
+  const [discoverFocus, setDiscoverFocus] = useState("");
+  const [discoverInclude, setDiscoverInclude] = useState("");
+  const [discoverExclude, setDiscoverExclude] = useState("");
+  const [discovering, setDiscovering] = useState(false);
+  const [profileOpen, setProfileOpen] = useState(false);
+  const [profile, setProfile] = useState<BlogDiscoveryProfile | null>(null);
+  const [savingProfile, setSavingProfile] = useState(false);
+  const [reviewTopic, setReviewTopic] = useState<BlogTopic | null>(null);
+  const [topicStatusFilter, setTopicStatusFilter] = useState<string>("all");
+  const [topicCategoryFilter, setTopicCategoryFilter] = useState<string>("all");
+  const [topicMinScoreFilter, setTopicMinScoreFilter] = useState<number>(0);
+  const [topicDateFilter, setTopicDateFilter] = useState<string>("all");
+  const [newTopic, setNewTopic] = useState("");
+  const [newKeyword, setNewKeyword] = useState("");
+  const [newCategory, setNewCategory] = useState("");
+  const [newAngle, setNewAngle] = useState("");
+  const [addingTopic, setAddingTopic] = useState(false);
+  const [generatingTopicId, setGeneratingTopicId] = useState<string | null>(null);
 
   // Post Editor Modal
   const [editing, setEditing] = useState<AdminBlogPost | null>(null);
   const [editorOpen, setEditorOpen] = useState(false);
+  const [editorTab, setEditorTab] = useState<"editor" | "sources" | "review">("editor");
   const [previewMode, setPreviewMode] = useState(false);
   const [slugLocked, setSlugLocked] = useState(false);
   const [form, setForm] = useState<AdminBlogPostInput>(EMPTY_FORM);
   const [tagsInput, setTagsInput] = useState("");
   const [savingPost, setSavingPost] = useState(false);
+  const [reviewingPost, setReviewingPost] = useState(false);
+  const [regeneratingPost, setRegeneratingPost] = useState(false);
+  const [regenInstruction, setRegenInstruction] = useState("");
+  const [selectedSection, setSelectedSection] = useState("");
+  const [sectionInstruction, setSectionInstruction] = useState("");
+  const [regeneratingSection, setRegeneratingSection] = useState(false);
   const [runningAuto, setRunningAuto] = useState(false);
-  const [runningFeedId, setRunningFeedId] = useState<string | null>(null);
 
   const [postsPage, setPostsPage] = useState(1);
   const [logsPage, setLogsPage] = useState(1);
@@ -211,13 +272,19 @@ export default function PlatformBlogPage() {
 
   const loadTopicsAndSettings = useCallback(async () => {
     try {
-      const [fRes, sRes, lRes] = await Promise.all([listBlogRssFeeds(), getBlogSettings(), getBlogAutomationLogs()]);
-      setFeeds(fRes.feeds);
+      const [tRes, sRes, lRes, pRes] = await Promise.all([
+        listBlogTopics(),
+        getBlogSettings(),
+        getBlogAutomationLogs(),
+        getBlogDiscoveryProfile(),
+      ]);
+      setTopics(tRes.topics);
       setSettings(sRes);
       setLogsSummary(lRes.summary);
       setLogs(lRes.logs);
+      setProfile(pRes);
     } catch (e) {
-      setError(e instanceof Error ? e.message : "Could not load RSS feeds");
+      setError(e instanceof Error ? e.message : "Could not load blog topics");
     }
   }, []);
 
@@ -231,15 +298,18 @@ export default function PlatformBlogPage() {
 
   function openNewPost() {
     setEditing(null);
+    setEditorTab("editor");
     setForm(EMPTY_FORM);
     setTagsInput("");
     setSlugLocked(false);
     setPreviewMode(false);
+    setRegenInstruction("");
     setEditorOpen(true);
   }
 
-  function openEditPost(post: AdminBlogPost) {
+  function openEditPost(post: AdminBlogPost, initialTab: "editor" | "sources" | "review" = "editor") {
     setEditing(post);
+    setEditorTab(initialTab);
     setForm({
       title: post.title,
       slug: post.slug,
@@ -258,6 +328,10 @@ export default function PlatformBlogPage() {
     setTagsInput(post.tags.join(", "));
     setSlugLocked(true);
     setPreviewMode(false);
+    setRegenInstruction("");
+    const secs = extractMarkdownSections(post.contentMd);
+    setSelectedSection(secs[0] ?? "");
+    setSectionInstruction("");
     setEditorOpen(true);
   }
 
@@ -309,20 +383,6 @@ export default function PlatformBlogPage() {
     }
   }
 
-  async function toggleAutoPublish() {
-    try {
-      const updated = await updateBlogSettings({ autoPublish: !settings.autoPublish });
-      setSettings(updated);
-      setNotice(
-        updated.autoPublish
-          ? "Automation will publish generated posts immediately."
-          : "Automation will save generated posts as drafts for review.",
-      );
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not update settings");
-    }
-  }
-
   async function changeDailyLimit(limit: number) {
     try {
       const updated = await updateBlogSettings({ dailyLimit: limit });
@@ -332,40 +392,169 @@ export default function PlatformBlogPage() {
     }
   }
 
-  async function handleAddFeed(e: React.FormEvent) {
+  async function handleSaveProfile(e: React.FormEvent) {
     e.preventDefault();
-    if (!feedName.trim() || !feedUrl.trim()) return;
-    setAddingFeed(true);
+    if (!profile) return;
+    setSavingProfile(true);
     setError(null);
     try {
-      await createBlogRssFeed({
-        name: feedName.trim(),
-        url: feedUrl.trim(),
-        category: feedCategory.trim() || null,
-      });
-      setFeedName("");
-      setFeedUrl("");
-      setNotice("RSS feed added.");
-      await loadTopicsAndSettings();
+      const saved = await updateBlogDiscoveryProfile(profile);
+      setProfile(saved);
+      setProfileOpen(false);
+      setNotice("Business & SEO discovery profile saved.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not add RSS feed");
+      setError(err instanceof Error ? err.message : "Could not save profile");
     } finally {
-      setAddingFeed(false);
+      setSavingProfile(false);
     }
   }
 
-  async function handleRunFeed(feed: BlogRssFeed) {
-    setRunningFeedId(feed.id);
+  async function handleDiscoverTopics(e: React.FormEvent) {
+    e.preventDefault();
+    setDiscovering(true);
+    setError(null);
+    setNotice(null);
+    try {
+      const includeKeywords = discoverInclude
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const excludeKeywords = discoverExclude
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const res = await discoverBlogTopics({
+        focus: discoverFocus.trim() || undefined,
+        includeKeywords: includeKeywords.length > 0 ? includeKeywords : undefined,
+        excludeKeywords: excludeKeywords.length > 0 ? excludeKeywords : undefined,
+        count: 5,
+      });
+      setNotice(`Discovered ${res.discovered} new topic${res.discovered === 1 ? "" : "s"} for review.`);
+      await loadTopicsAndSettings();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not discover topics");
+    } finally {
+      setDiscovering(false);
+    }
+  }
+
+  async function handleApproveTopic(t: BlogTopic) {
+    setError(null);
+    try {
+      const updated = await approveBlogTopic(t.id);
+      if (reviewTopic?.id === t.id) setReviewTopic(updated);
+      setNotice(`Approved topic "${t.topic}" for blog generation.`);
+      await loadTopicsAndSettings();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not approve topic");
+    }
+  }
+
+  async function handleRejectTopic(t: BlogTopic) {
+    setError(null);
+    try {
+      const updated = await rejectBlogTopic(t.id);
+      if (reviewTopic?.id === t.id) setReviewTopic(updated);
+      setNotice(`Rejected topic "${t.topic}".`);
+      await loadTopicsAndSettings();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not reject topic");
+    }
+  }
+
+  async function handleAddTopic(e: React.FormEvent) {
+    e.preventDefault();
+    if (!newTopic.trim()) return;
+    setAddingTopic(true);
+    setError(null);
+    try {
+      await createBlogTopic({
+        topic: newTopic.trim(),
+        targetKeyword: newKeyword.trim() || null,
+        category: newCategory.trim() || null,
+        angle: newAngle.trim() || null,
+        priority: 10,
+      });
+      setNewTopic("");
+      setNewKeyword("");
+      setNewCategory("");
+      setNewAngle("");
+      setNotice("Topic added for review.");
+      await loadTopicsAndSettings();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not add topic");
+    } finally {
+      setAddingTopic(false);
+    }
+  }
+
+  async function handleGenerateFromTopic(t: BlogTopic) {
+    setGeneratingTopicId(t.id);
     setNotice(null);
     setError(null);
     try {
-      const res = await runBlogAutomationNow(feed.id);
-      setNotice(`${feed.name}: ${res.generated} post imported.`);
+      const post = await generateBlogFromTopic(t.id);
+      setNotice(`Generated draft "${post.title}" with research sources and quality review.`);
       await Promise.all([loadPosts(), loadTopicsAndSettings()]);
+      openEditPost(post);
     } catch (err) {
-      setError(err instanceof Error ? err.message : `Could not fetch ${feed.name}`);
+      setError(err instanceof Error ? err.message : `Could not generate blog for "${t.topic}"`);
     } finally {
-      setRunningFeedId(null);
+      setGeneratingTopicId(null);
+    }
+  }
+
+  async function handleRerunQualityReview() {
+    if (!editing) return;
+    setReviewingPost(true);
+    setError(null);
+    try {
+      const updated = await rerunPostQualityReview(editing.id);
+      setEditing(updated);
+      setNotice("Editorial quality review updated.");
+      await loadPosts();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not run quality review");
+    } finally {
+      setReviewingPost(false);
+    }
+  }
+
+  async function handleRegeneratePost() {
+    if (!editing) return;
+    setRegeneratingPost(true);
+    setError(null);
+    try {
+      const updated = await regenerateBlogPost(editing.id, regenInstruction.trim() || undefined);
+      openEditPost(updated, "review");
+      setNotice("Article regenerated as draft with updated research & quality review.");
+      await loadPosts();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not regenerate article");
+    } finally {
+      setRegeneratingPost(false);
+    }
+  }
+
+  async function handleRegenerateSection() {
+    if (!editing || !selectedSection) return;
+    setRegeneratingSection(true);
+    setError(null);
+    try {
+      const updated = await regenerateBlogSection(
+        editing.id,
+        selectedSection,
+        sectionInstruction.trim() || undefined,
+      );
+      setEditing(updated);
+      setForm((f) => ({ ...f, contentMd: updated.contentMd }));
+      setSectionInstruction("");
+      setNotice(`Regenerated section "## ${selectedSection}".`);
+      await loadPosts();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not regenerate section");
+    } finally {
+      setRegeneratingSection(false);
     }
   }
 
@@ -431,15 +620,15 @@ export default function PlatformBlogPage() {
         </button>
         <button
           type="button"
-          onClick={() => setTab("feeds")}
+          onClick={() => setTab("topics")}
           className={`inline-flex items-center gap-2 rounded-lg px-3.5 py-2 text-sm font-medium transition-colors ${
-            tab === "feeds"
+            tab === "topics"
               ? "bg-[var(--navy)] text-white"
               : "text-[var(--muted)] hover:bg-[var(--chip-bg)] hover:text-[var(--foreground)]"
           }`}
         >
-          <Rss size={15} />
-          RSS Feeds ({feeds.filter((f) => f.enabled).length} active)
+          <Sparkles size={15} />
+          AI Topic Discovery ({topics.filter((t) => t.status === "pending").length} pending)
         </button>
         <button
           type="button"
@@ -581,7 +770,7 @@ export default function PlatformBlogPage() {
             </div>
           )}
         </div>
-      ) : tab === "feeds" ? (
+      ) : tab === "topics" ? (
         <div className="space-y-4">
           {/* Automation Settings */}
           <Card>
@@ -589,7 +778,7 @@ export default function PlatformBlogPage() {
               <div>
                 <h3 className="text-sm font-semibold text-[var(--foreground)]">Daily Automation Settings</h3>
                 <p className="text-xs text-[var(--muted)]">
-                  Runs daily at 09:00 UTC (2:30 PM IST) via Vercel Cron, publishing scheduled posts first and importing curated RSS posts.
+                  Runs daily at 09:00 UTC (2:30 PM IST) via Vercel Cron, publishing scheduled posts first and saving new AI-generated articles as Drafts for editorial review.
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-4">
@@ -607,112 +796,474 @@ export default function PlatformBlogPage() {
                     <option value={10}>10 / day</option>
                   </select>
                 </label>
-                <label className="flex cursor-pointer items-center gap-2 text-sm font-medium">
-                  <input
-                    type="checkbox"
-                    checked={settings.autoPublish}
-                    onChange={() => void toggleAutoPublish()}
-                    className="h-4 w-4 accent-[var(--brand)]"
-                  />
-                  Auto-publish imported posts
-                </label>
+                <span className="rounded-full bg-[var(--chip-bg)] px-2.5 py-1 text-xs font-medium text-[var(--muted)]">
+                  AI drafts never auto-publish
+                </span>
               </div>
             </div>
           </Card>
 
+          {/* Discover Topics via Exa + Gemini */}
+          <Card>
+            <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--foreground)]">AI Topic Discovery</h3>
+                <p className="text-xs text-[var(--muted)]">
+                  Uses Exa Search to gather industry research and Google Gemini to evaluate &amp; propose original blog topics tailored to your business.
+                </p>
+              </div>
+              <Button
+                variant="secondary"
+                className="px-2.5 py-1.5 text-xs"
+                onClick={() => setProfileOpen((o) => !o)}
+              >
+                <Settings2 size={13} />
+                {profileOpen ? "Hide Business Profile" : "Configure Business Profile"}
+              </Button>
+            </div>
+            <form onSubmit={handleDiscoverTopics} className="space-y-2.5">
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="text"
+                  value={discoverFocus}
+                  onChange={(e) => setDiscoverFocus(e.target.value)}
+                  placeholder="Optional focus (e.g. data center expansion, RevOps, AI infrastructure)"
+                  className="h-9 min-w-[240px] flex-1 rounded-lg border border-[var(--line)] px-3 text-sm"
+                />
+                <Button type="submit" variant="primary" disabled={discovering}>
+                  <Sparkles size={15} /> {discovering ? "Discovering…" : "Discover Topics"}
+                </Button>
+              </div>
+              <div className="grid gap-2 md:grid-cols-2">
+                <input
+                  type="text"
+                  value={discoverInclude}
+                  onChange={(e) => setDiscoverInclude(e.target.value)}
+                  placeholder="Include keywords (comma-separated, e.g. buying signals, hyperscaler)"
+                  className="h-8 rounded-lg border border-[var(--line)] px-3 text-xs"
+                />
+                <input
+                  type="text"
+                  value={discoverExclude}
+                  onChange={(e) => setDiscoverExclude(e.target.value)}
+                  placeholder="Exclude keywords (comma-separated, e.g. consumer, crypto)"
+                  className="h-8 rounded-lg border border-[var(--line)] px-3 text-xs"
+                />
+              </div>
+            </form>
+
+            {profileOpen && profile ? (
+              <form onSubmit={handleSaveProfile} className="mt-4 space-y-3 border-t border-[var(--line)] pt-4">
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
+                    Website Name
+                    <input
+                      type="text"
+                      required
+                      value={profile.websiteName}
+                      onChange={(e) => setProfile({ ...profile, websiteName: e.target.value })}
+                      className="h-8 w-full rounded-lg border border-[var(--line)] px-2.5 text-sm text-[var(--foreground)]"
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
+                    Industry &amp; Niche
+                    <input
+                      type="text"
+                      required
+                      value={profile.industry}
+                      onChange={(e) => setProfile({ ...profile, industry: e.target.value })}
+                      className="h-8 w-full rounded-lg border border-[var(--line)] px-2.5 text-sm text-[var(--foreground)]"
+                    />
+                  </label>
+                </div>
+                <label className="block space-y-1 text-xs font-medium text-[var(--muted)]">
+                  Website Description
+                  <textarea
+                    rows={2}
+                    required
+                    value={profile.websiteDescription}
+                    onChange={(e) => setProfile({ ...profile, websiteDescription: e.target.value })}
+                    className="w-full rounded-lg border border-[var(--line)] p-2 text-sm text-[var(--foreground)]"
+                  />
+                </label>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
+                    Products &amp; Services
+                    <textarea
+                      rows={2}
+                      required
+                      value={profile.productsServices}
+                      onChange={(e) => setProfile({ ...profile, productsServices: e.target.value })}
+                      className="w-full rounded-lg border border-[var(--line)] p-2 text-sm text-[var(--foreground)]"
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
+                    Target Audience
+                    <textarea
+                      rows={2}
+                      required
+                      value={profile.targetAudience}
+                      onChange={(e) => setProfile({ ...profile, targetAudience: e.target.value })}
+                      className="w-full rounded-lg border border-[var(--line)] p-2 text-sm text-[var(--foreground)]"
+                    />
+                  </label>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
+                    Primary SEO Keywords (comma-separated)
+                    <input
+                      type="text"
+                      value={profile.primaryKeywords.join(", ")}
+                      onChange={(e) =>
+                        setProfile({
+                          ...profile,
+                          primaryKeywords: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                        })
+                      }
+                      className="h-8 w-full rounded-lg border border-[var(--line)] px-2.5 text-sm text-[var(--foreground)]"
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
+                    Secondary SEO Keywords (comma-separated)
+                    <input
+                      type="text"
+                      value={profile.secondaryKeywords.join(", ")}
+                      onChange={(e) =>
+                        setProfile({
+                          ...profile,
+                          secondaryKeywords: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                        })
+                      }
+                      className="h-8 w-full rounded-lg border border-[var(--line)] px-2.5 text-sm text-[var(--foreground)]"
+                    />
+                  </label>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
+                    Default Included Keywords (comma-separated)
+                    <input
+                      type="text"
+                      value={profile.includedKeywords.join(", ")}
+                      onChange={(e) =>
+                        setProfile({
+                          ...profile,
+                          includedKeywords: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                        })
+                      }
+                      className="h-8 w-full rounded-lg border border-[var(--line)] px-2.5 text-sm text-[var(--foreground)]"
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
+                    Default Excluded Keywords (comma-separated)
+                    <input
+                      type="text"
+                      value={profile.excludedKeywords.join(", ")}
+                      onChange={(e) =>
+                        setProfile({
+                          ...profile,
+                          excludedKeywords: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                        })
+                      }
+                      className="h-8 w-full rounded-lg border border-[var(--line)] px-2.5 text-sm text-[var(--foreground)]"
+                    />
+                  </label>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
+                    Categories (comma-separated)
+                    <input
+                      type="text"
+                      value={profile.categories.join(", ")}
+                      onChange={(e) =>
+                        setProfile({
+                          ...profile,
+                          categories: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
+                        })
+                      }
+                      className="h-8 w-full rounded-lg border border-[var(--line)] px-2.5 text-sm text-[var(--foreground)]"
+                    />
+                  </label>
+                  <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
+                    Geographic Targeting
+                    <input
+                      type="text"
+                      value={profile.geography}
+                      onChange={(e) => setProfile({ ...profile, geography: e.target.value })}
+                      className="h-8 w-full rounded-lg border border-[var(--line)] px-2.5 text-sm text-[var(--foreground)]"
+                    />
+                  </label>
+                </div>
+                <div className="flex justify-end">
+                  <Button type="submit" variant="primary" disabled={savingProfile}>
+                    {savingProfile ? "Saving…" : "Save Business Profile"}
+                  </Button>
+                </div>
+              </form>
+            ) : null}
+          </Card>
+
+          {/* Add Custom Topic */}
           <Card>
             <div className="mb-3">
-              <h3 className="text-sm font-semibold text-[var(--foreground)]">Add RSS / Atom Feed</h3>
-              <p className="text-xs text-[var(--muted)]">
-                The automation job checks enabled feeds first and creates curated summary posts with attribution links (no OpenAI key required).
-              </p>
+              <h3 className="text-sm font-semibold text-[var(--foreground)]">Add Custom Topic</h3>
             </div>
-            <form onSubmit={handleAddFeed} className="grid gap-3 md:grid-cols-4">
+            <form onSubmit={handleAddTopic} className="grid gap-3 md:grid-cols-4">
               <input
                 type="text"
                 required
-                value={feedName}
-                onChange={(e) => setFeedName(e.target.value)}
-                placeholder="Source name (e.g. Data Center Dynamics)"
+                value={newTopic}
+                onChange={(e) => setNewTopic(e.target.value)}
+                placeholder="Topic title"
+                className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm md:col-span-2"
+              />
+              <input
+                type="text"
+                value={newKeyword}
+                onChange={(e) => setNewKeyword(e.target.value)}
+                placeholder="Target keyword"
                 className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm"
               />
               <input
-                type="url"
-                required
-                value={feedUrl}
-                onChange={(e) => setFeedUrl(e.target.value)}
-                placeholder="https://example.com/feed.xml"
-                className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm md:col-span-2"
+                type="text"
+                value={newCategory}
+                onChange={(e) => setNewCategory(e.target.value)}
+                placeholder="Category (e.g. Infrastructure)"
+                className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm"
               />
-              <div className="flex gap-2">
-                <input
-                  type="text"
-                  value={feedCategory}
-                  onChange={(e) => setFeedCategory(e.target.value)}
-                  placeholder="Category (e.g. Infrastructure)"
-                  className="h-9 min-w-0 flex-1 rounded-lg border border-[var(--line)] px-3 text-sm"
-                />
-                <Button type="submit" variant="primary" disabled={addingFeed}>
-                  <Plus size={15} /> {addingFeed ? "Adding…" : "Add"}
-                </Button>
-              </div>
+              <input
+                type="text"
+                value={newAngle}
+                onChange={(e) => setNewAngle(e.target.value)}
+                placeholder="Editorial angle / context (optional)"
+                className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm md:col-span-3"
+              />
+              <Button type="submit" variant="secondary" disabled={addingTopic}>
+                <Plus size={15} /> {addingTopic ? "Adding…" : "Add topic"}
+              </Button>
             </form>
           </Card>
 
-          {feeds.length === 0 ? (
-            <Card>
-              <div className="py-8 text-center text-sm text-[var(--muted)]">
-                No RSS feeds configured yet. Add a feed URL above and click <strong>Run automation now</strong> to import curated posts.
+          {/* Topics Filters */}
+          {topics.length > 0 ? (
+            <Card className="p-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <select
+                  value={topicStatusFilter}
+                  onChange={(e) => setTopicStatusFilter(e.target.value)}
+                  className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
+                >
+                  <option value="all">All statuses</option>
+                  <option value="pending">Pending Review</option>
+                  <option value="approved">Approved</option>
+                  <option value="rejected">Rejected</option>
+                  <option value="generating">Generating</option>
+                  <option value="generated">Generated</option>
+                  <option value="published">Published</option>
+                </select>
+                <select
+                  value={topicCategoryFilter}
+                  onChange={(e) => setTopicCategoryFilter(e.target.value)}
+                  className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
+                >
+                  <option value="all">All categories</option>
+                  {[...new Set(topics.map((t) => t.category).filter((c): c is string => Boolean(c)))].map((cat) => (
+                    <option key={cat} value={cat}>
+                      {cat}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  value={topicMinScoreFilter}
+                  onChange={(e) => setTopicMinScoreFilter(Number(e.target.value))}
+                  className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
+                >
+                  <option value={0}>Any relevance score</option>
+                  <option value={80}>Score 80+</option>
+                  <option value={70}>Score 70+</option>
+                  <option value={60}>Score 60+</option>
+                </select>
+                <select
+                  value={topicDateFilter}
+                  onChange={(e) => setTopicDateFilter(e.target.value)}
+                  className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
+                >
+                  <option value="all">Any discovery date</option>
+                  <option value="today">Today</option>
+                  <option value="7d">Last 7 days</option>
+                  <option value="30d">Last 30 days</option>
+                </select>
               </div>
             </Card>
-          ) : (
-            <div className="space-y-2">
-              {feeds.map((f) => (
-                <Card key={f.id}>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1 space-y-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <Badge tone={f.enabled ? "green" : "default"}>{f.enabled ? "Active" : "Paused"}</Badge>
-                        {f.category ? <span className="text-xs font-medium text-[var(--muted)]">{f.category}</span> : null}
-                        {f.lastFetchedAt ? (
-                          <span className="text-xs text-[var(--muted)]">Last fetched {formatDate(f.lastFetchedAt)}</span>
-                        ) : (
-                          <span className="text-xs text-[var(--muted)]">Never fetched</span>
-                        )}
-                      </div>
-                      <p className="text-sm font-semibold text-[var(--foreground)]">{f.name}</p>
-                      <p className="truncate font-mono text-xs text-[var(--muted)]">{f.url}</p>
-                    </div>
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="secondary"
-                        className="px-2.5 py-1.5 text-xs"
-                        disabled={runningFeedId === f.id}
-                        onClick={() => void handleRunFeed(f)}
-                      >
-                        {runningFeedId === f.id ? "Running…" : "Run"}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        className="px-2.5 py-1.5 text-xs"
-                        onClick={() => void updateBlogRssFeed(f.id, { enabled: !f.enabled }).then(loadTopicsAndSettings)}
-                      >
-                        {f.enabled ? "Pause" : "Enable"}
-                      </Button>
-                      <Button
-                        variant="secondary"
-                        className="px-2 py-1.5 text-xs"
-                        onClick={() => void deleteBlogRssFeed(f.id).then(loadTopicsAndSettings)}
-                        aria-label={`Delete ${f.name}`}
-                      >
-                        <Trash2 size={13} />
-                      </Button>
-                    </div>
+          ) : null}
+
+          {/* Topics List */}
+          {(() => {
+            const nowMs = Date.now();
+            const filteredTopics = topics.filter((t) => {
+              if (topicStatusFilter !== "all" && t.status !== topicStatusFilter) return false;
+              if (topicCategoryFilter !== "all" && t.category !== topicCategoryFilter) return false;
+              if (topicMinScoreFilter > 0 && t.relevanceScore < topicMinScoreFilter) return false;
+              if (topicDateFilter !== "all") {
+                const ageDays = (nowMs - new Date(t.createdAt).getTime()) / 86_400_000;
+                if (topicDateFilter === "today" && ageDays > 1) return false;
+                if (topicDateFilter === "7d" && ageDays > 7) return false;
+                if (topicDateFilter === "30d" && ageDays > 30) return false;
+              }
+              return true;
+            });
+
+            if (filteredTopics.length === 0) {
+              return (
+                <Card>
+                  <div className="py-8 text-center text-sm text-[var(--muted)]">
+                    {topics.length === 0
+                      ? "No topics yet. Click Discover Topics above to research and evaluate blog topics via Exa & Gemini."
+                      : "No topics match the selected filters."}
                   </div>
                 </Card>
-              ))}
-            </div>
-          )}
+              );
+            }
+
+            return (
+              <div className="space-y-3">
+                {filteredTopics.map((t) => {
+                  const tb = TOPIC_BADGE[t.status] ?? TOPIC_BADGE.pending;
+                  const scoreTone = t.relevanceScore >= 80 ? "green" : t.relevanceScore >= 60 ? "amber" : "default";
+                  const isGenerating = generatingTopicId === t.id || t.status === "generating";
+                  const linkedPost = t.usedPostId
+                    ? postsData.posts.find((p) => p.id === t.usedPostId)
+                    : undefined;
+                  return (
+                    <Card key={t.id} className="p-4">
+                      <div className="flex flex-wrap items-start justify-between gap-4">
+                        <div className="min-w-0 flex-1 space-y-2.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge tone={tb.tone}>{isGenerating ? "Generating…" : tb.label}</Badge>
+                            {t.relevanceScore > 0 ? (
+                              <Badge tone={scoreTone}>Relevance {t.relevanceScore}/100</Badge>
+                            ) : null}
+                            {t.category ? (
+                              <span className="text-xs font-medium text-[var(--muted)]">{t.category}</span>
+                            ) : null}
+                            {t.searchIntent ? (
+                              <span className="rounded bg-[var(--chip-bg)] px-2 py-0.5 text-xs text-[var(--foreground)]">
+                                {t.searchIntent}
+                              </span>
+                            ) : null}
+                            <span className="text-xs text-[var(--muted)]">
+                              Discovered {formatDate(t.createdAt)}
+                            </span>
+                          </div>
+
+                          <div>
+                            <h4 className="text-base font-semibold leading-snug text-[var(--foreground)]">
+                              {t.topic}
+                            </h4>
+                            {t.description ? (
+                              <p className="mt-1 text-sm leading-relaxed text-[var(--muted)]">{t.description}</p>
+                            ) : null}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-5 gap-y-1 text-xs text-[var(--muted)]">
+                            {t.targetKeyword ? (
+                              <span>
+                                <strong className="text-[var(--foreground)]">Keyword:</strong> {t.targetKeyword}
+                              </span>
+                            ) : null}
+                            {t.targetAudience ? (
+                              <span>
+                                <strong className="text-[var(--foreground)]">Audience:</strong> {t.targetAudience}
+                              </span>
+                            ) : null}
+                            <span>
+                              <strong className="text-[var(--foreground)]">Sources:</strong>{" "}
+                              {t.researchSources?.length || t.supportingUrls.length}
+                            </span>
+                            {t.outline.length > 0 ? (
+                              <span>
+                                <strong className="text-[var(--foreground)]">Outline:</strong> {t.outline.length} sections
+                              </span>
+                            ) : null}
+                          </div>
+                        </div>
+
+                        <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                          <Button
+                            variant="secondary"
+                            className="px-2.5 py-1.5 text-xs"
+                            onClick={() => setReviewTopic(t)}
+                          >
+                            <Eye size={13} /> Review Details
+                          </Button>
+                          {t.status === "pending" ? (
+                            <>
+                              <Button
+                                variant="primary"
+                                className="px-2.5 py-1.5 text-xs"
+                                onClick={() => void handleApproveTopic(t)}
+                              >
+                                <Check size={13} /> Approve
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                className="px-2.5 py-1.5 text-xs"
+                                onClick={() => void handleRejectTopic(t)}
+                              >
+                                <X size={13} /> Reject
+                              </Button>
+                            </>
+                          ) : t.status === "approved" ? (
+                            <>
+                              <Button
+                                variant="primary"
+                                className="px-2.5 py-1.5 text-xs"
+                                disabled={isGenerating}
+                                onClick={() => void handleGenerateFromTopic(t)}
+                              >
+                                <Sparkles size={13} />
+                                {isGenerating ? "Generating…" : "Generate blog"}
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                className="px-2.5 py-1.5 text-xs"
+                                onClick={() => void handleRejectTopic(t)}
+                              >
+                                <X size={13} /> Reject
+                              </Button>
+                            </>
+                          ) : t.status === "rejected" || t.status === "skipped" ? (
+                            <Button
+                              variant="secondary"
+                              className="px-2.5 py-1.5 text-xs"
+                              onClick={() => void updateBlogTopic(t.id, { status: "pending" }).then(loadTopicsAndSettings)}
+                            >
+                              Restore
+                            </Button>
+                          ) : linkedPost ? (
+                            <Button
+                              variant="secondary"
+                              className="px-2.5 py-1.5 text-xs"
+                              onClick={() => openEditPost(linkedPost, "editor")}
+                            >
+                              <Pencil size={13} /> Open Post
+                            </Button>
+                          ) : null}
+                          <Button
+                            variant="secondary"
+                            className="px-2 py-1.5 text-xs"
+                            onClick={() => void deleteBlogTopic(t.id).then(loadTopicsAndSettings)}
+                            aria-label="Delete topic"
+                          >
+                            <Trash2 size={13} />
+                          </Button>
+                        </div>
+                      </div>
+                    </Card>
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
       ) : (
         <div className="space-y-4">
@@ -741,6 +1292,64 @@ export default function PlatformBlogPage() {
               <p className="mt-0.5 text-xs text-[var(--muted)]">Already-imported URLs</p>
             </Card>
           </div>
+
+          {/* Generation History & Editorial Quality Reports */}
+          <Card>
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-sm font-semibold text-[var(--foreground)]">
+                  Generation History &amp; Editorial Quality Reports
+                </h3>
+                <p className="text-xs text-[var(--muted)]">
+                  Review AI-generated drafts, quality scores, and flagged claims before publishing.
+                </p>
+              </div>
+            </div>
+            {(() => {
+              const generatedPosts = postsData.posts.filter(
+                (p) => p.source === "automated" || Boolean(p.qualityReview),
+              );
+              if (generatedPosts.length === 0) {
+                return (
+                  <p className="py-4 text-center text-xs text-[var(--muted)]">
+                    No AI-generated articles yet.
+                  </p>
+                );
+              }
+              return (
+                <div className="divide-y divide-[var(--line)]">
+                  {generatedPosts.slice(0, 10).map((p) => {
+                    const sb = STATUS_BADGE[p.status];
+                    const qr = p.qualityReview;
+                    const scoreTone =
+                      qr && qr.overallScore >= 80 ? "green" : qr && qr.overallScore >= 60 ? "amber" : "default";
+                    return (
+                      <div key={p.id} className="flex flex-wrap items-center justify-between gap-3 py-2.5">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <Badge tone={sb.tone}>{sb.label}</Badge>
+                            {qr ? <Badge tone={scoreTone}>Quality {qr.overallScore}/100</Badge> : null}
+                            {qr && qr.unsupportedClaims.length > 0 ? (
+                              <Badge tone="amber">{qr.unsupportedClaims.length} flagged claim(s)</Badge>
+                            ) : null}
+                            <span className="text-xs text-[var(--muted)]">{formatDate(p.createdAt)}</span>
+                          </div>
+                          <p className="mt-1 truncate text-sm font-medium text-[var(--foreground)]">{p.title}</p>
+                        </div>
+                        <Button
+                          variant="secondary"
+                          className="px-2.5 py-1.5 text-xs"
+                          onClick={() => openEditPost(p, "review")}
+                        >
+                          <CheckCircle2 size={13} /> View Quality Report
+                        </Button>
+                      </div>
+                    );
+                  })}
+                </div>
+              );
+            })()}
+          </Card>
 
           {logs.length === 0 ? (
             <Card>
@@ -773,7 +1382,7 @@ export default function PlatformBlogPage() {
                         {log.scheduledPublished > 0 ? ` · ${log.scheduledPublished} scheduled published` : ""}
                       </p>
                       <p className="text-xs text-[var(--muted)]">
-                        Feeds checked:{" "}
+                        Topics used:{" "}
                         {log.feedsChecked.length > 0 ? log.feedsChecked.join(", ") : "None"}
                       </p>
                     </div>
@@ -820,6 +1429,216 @@ export default function PlatformBlogPage() {
         title={editing ? "Edit blog post" : "New blog post"}
         size="lg"
       >
+        {editing ? (
+          <div className="mb-4 flex flex-wrap items-center gap-1.5 border-b border-[var(--line)] pb-3">
+            <button
+              type="button"
+              onClick={() => setEditorTab("editor")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                editorTab === "editor"
+                  ? "bg-[var(--brand)] text-white"
+                  : "bg-[var(--chip-bg)] text-[var(--foreground)] hover:bg-[var(--line)]/50"
+              }`}
+            >
+              <Pencil size={13} /> Editor &amp; SEO
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditorTab("sources")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                editorTab === "sources"
+                  ? "bg-[var(--brand)] text-white"
+                  : "bg-[var(--chip-bg)] text-[var(--foreground)] hover:bg-[var(--line)]/50"
+              }`}
+            >
+              <BookOpen size={13} /> Research Sources ({editing.researchSources?.length ?? 0})
+            </button>
+            <button
+              type="button"
+              onClick={() => setEditorTab("review")}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                editorTab === "review"
+                  ? "bg-[var(--brand)] text-white"
+                  : "bg-[var(--chip-bg)] text-[var(--foreground)] hover:bg-[var(--line)]/50"
+              }`}
+            >
+              <CheckCircle2 size={13} /> Quality Review
+              {editing.qualityReview ? ` (${editing.qualityReview.overallScore}/100)` : ""}
+            </button>
+          </div>
+        ) : null}
+
+        {editorTab === "sources" && editing ? (
+          <div className="space-y-4">
+            <div className="rounded-lg border border-[var(--line)] bg-[var(--chip-bg)]/40 p-3 text-xs text-[var(--muted)]">
+              Inspect the Exa research sources gathered for this article before publishing. Source links are kept here for editorial verification.
+            </div>
+            {editing.researchSources && editing.researchSources.length > 0 ? (
+              <div className="max-h-[420px] space-y-2.5 overflow-y-auto pr-1">
+                {editing.researchSources.map((src, idx) => (
+                  <div
+                    key={`${src.url}-${idx}`}
+                    className="rounded-lg border border-[var(--line)] bg-white p-3 text-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div>
+                        <a
+                          href={src.url}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1 font-semibold text-[var(--brand-active)] hover:underline"
+                        >
+                          {src.title || src.url} <ExternalLink size={11} />
+                        </a>
+                        {src.publisher ? (
+                          <p className="text-[11px] font-medium text-[var(--muted)]">{src.publisher}</p>
+                        ) : null}
+                      </div>
+                      {src.publishedDate ? (
+                        <span className="shrink-0 text-[11px] text-[var(--muted)]">
+                          {src.publishedDate.slice(0, 10)}
+                        </span>
+                      ) : null}
+                    </div>
+                    <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--muted)]">{src.url}</p>
+                    {src.snippet ? (
+                      <p className="mt-1.5 leading-relaxed text-[var(--foreground)]/85">{src.snippet}</p>
+                    ) : null}
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <p className="py-6 text-center text-sm text-[var(--muted)]">
+                No research sources recorded for this post.
+              </p>
+            )}
+            <div className="flex justify-end border-t border-[var(--line)] pt-4">
+              <Button type="button" variant="secondary" onClick={() => setEditorOpen(false)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        ) : editorTab === "review" && editing ? (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)] bg-[var(--chip-bg)]/40 p-3">
+              <div>
+                <p className="text-xs font-semibold text-[var(--foreground)]">
+                  Editorial Quality Review
+                  {editing.qualityReview ? ` · Overall Score: ${editing.qualityReview.overallScore}/100` : ""}
+                </p>
+                <p className="text-[11px] text-[var(--muted)]">
+                  {editing.qualityReview?.disclaimer ??
+                    "AI-generated review is an editorial aid, not proof of factual accuracy or originality."}
+                </p>
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                className="px-3 py-1.5 text-xs"
+                onClick={() => void handleRerunQualityReview()}
+                disabled={reviewingPost || regeneratingPost}
+              >
+                <RefreshCw size={13} className={reviewingPost ? "animate-spin" : ""} />
+                {reviewingPost ? "Reviewing…" : "Re-run Quality Review"}
+              </Button>
+            </div>
+
+            {editing.qualityReview ? (
+              <div className="max-h-[380px] space-y-4 overflow-y-auto pr-1 text-xs">
+                {editing.qualityReview.summary ? (
+                  <p className="rounded-lg border border-[var(--line)] bg-white p-3 leading-relaxed text-[var(--foreground)]">
+                    {editing.qualityReview.summary}
+                  </p>
+                ) : null}
+
+                {editing.qualityReview.unsupportedClaims.length > 0 ? (
+                  <div className="rounded-lg border border-amber-300 bg-amber-50 p-3 text-amber-950">
+                    <div className="mb-1 flex items-center gap-1.5 font-semibold">
+                      <AlertTriangle size={14} /> Flagged / Unsupported Claims
+                    </div>
+                    <ul className="list-disc space-y-1 pl-4">
+                      {editing.qualityReview.unsupportedClaims.map((claim, i) => (
+                        <li key={i}>{claim}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {editing.qualityReview.issues.length > 0 ? (
+                  <div className="rounded-lg border border-[var(--line)] bg-white p-3">
+                    <p className="mb-1 font-semibold text-[var(--foreground)]">Identified Issues</p>
+                    <ul className="list-disc space-y-1 pl-4 text-[var(--muted)]">
+                      {editing.qualityReview.issues.map((issue, i) => (
+                        <li key={i}>{issue}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                {editing.qualityReview.suggestedCorrections.length > 0 ? (
+                  <div className="rounded-lg border border-[var(--line)] bg-white p-3">
+                    <p className="mb-1 font-semibold text-[var(--foreground)]">Suggested Corrections</p>
+                    <ul className="list-disc space-y-1 pl-4 text-[var(--muted)]">
+                      {editing.qualityReview.suggestedCorrections.map((fix, i) => (
+                        <li key={i}>{fix}</li>
+                      ))}
+                    </ul>
+                  </div>
+                ) : null}
+
+                <div className="grid gap-2 md:grid-cols-2">
+                  {editing.qualityReview.criteria.map((c) => (
+                    <div key={c.name} className="rounded-lg border border-[var(--line)] bg-white p-2.5">
+                      <div className="flex items-center justify-between font-semibold text-[var(--foreground)]">
+                        <span>{c.name}</span>
+                        <span>{c.score}/10</span>
+                      </div>
+                      <p className="mt-1 text-[11px] text-[var(--muted)]">{c.notes}</p>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="py-4 text-center text-sm text-[var(--muted)]">
+                No quality review recorded yet. Click &ldquo;Re-run Quality Review&rdquo; to evaluate this article.
+              </p>
+            )}
+
+            <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--chip-bg)]/30 p-3">
+              <label className="block text-xs font-medium text-[var(--muted)]">
+                Regenerate Article with Editorial Instructions (optional)
+                <input
+                  type="text"
+                  value={regenInstruction}
+                  onChange={(e) => setRegenInstruction(e.target.value)}
+                  placeholder="e.g. Expand the buying signals comparison table and tighten the intro"
+                  className="mt-1 h-9 w-full rounded-lg border border-[var(--line)] bg-white px-3 text-xs text-[var(--foreground)]"
+                />
+              </label>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-[var(--muted)]">
+                  Re-researches via Exa, regenerates as Draft, and runs a fresh quality review.
+                </span>
+                <Button
+                  type="button"
+                  variant="primary"
+                  className="px-3 py-1.5 text-xs"
+                  onClick={() => void handleRegeneratePost()}
+                  disabled={regeneratingPost || reviewingPost}
+                >
+                  <Sparkles size={13} />
+                  {regeneratingPost ? "Regenerating…" : "Regenerate Article"}
+                </Button>
+              </div>
+            </div>
+
+            <div className="flex justify-end border-t border-[var(--line)] pt-4">
+              <Button type="button" variant="secondary" onClick={() => setEditorOpen(false)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        ) : (
         <form onSubmit={savePost} className="space-y-4">
           <div className="grid gap-3 md:grid-cols-2">
             <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
@@ -890,6 +1709,38 @@ export default function PlatformBlogPage() {
                 className="w-full rounded-lg border border-[var(--line)] p-3 font-mono text-xs text-[var(--foreground)]"
               />
             )}
+            {editing && extractMarkdownSections(form.contentMd).length > 0 ? (
+              <div className="flex flex-wrap items-center gap-2 rounded-lg border border-[var(--line)] bg-[var(--chip-bg)]/30 p-2.5">
+                <select
+                  value={selectedSection}
+                  onChange={(e) => setSelectedSection(e.target.value)}
+                  className="h-8 max-w-[240px] rounded-md border border-[var(--line)] bg-white px-2 text-xs text-[var(--foreground)]"
+                >
+                  {extractMarkdownSections(form.contentMd).map((sec) => (
+                    <option key={sec} value={sec}>
+                      ## {sec}
+                    </option>
+                  ))}
+                </select>
+                <input
+                  type="text"
+                  value={sectionInstruction}
+                  onChange={(e) => setSectionInstruction(e.target.value)}
+                  placeholder="Optional instruction for this section…"
+                  className="h-8 min-w-[180px] flex-1 rounded-md border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
+                />
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="px-2.5 py-1.5 text-xs"
+                  disabled={regeneratingSection || !selectedSection}
+                  onClick={() => void handleRegenerateSection()}
+                >
+                  <RefreshCw size={12} className={regeneratingSection ? "animate-spin" : ""} />
+                  {regeneratingSection ? "Regenerating…" : "Regenerate section"}
+                </Button>
+              </div>
+            ) : null}
           </div>
 
           <div className="grid gap-3 md:grid-cols-3">
@@ -947,6 +1798,51 @@ export default function PlatformBlogPage() {
             />
           </label>
 
+          {editing?.seoMeta ? (
+            <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[var(--chip-bg)]/35 p-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="font-semibold text-[var(--foreground)]">AI SEO &amp; Image Metadata</span>
+                <span className="text-[11px] text-[var(--muted)]">
+                  Intent: {editing.seoMeta.searchIntent || "—"}
+                </span>
+              </div>
+              <div className="grid gap-2 md:grid-cols-2">
+                <div>
+                  <span className="font-medium text-[var(--muted)]">Primary keyword: </span>
+                  <span className="text-[var(--foreground)]">{editing.seoMeta.primaryKeyword || "—"}</span>
+                </div>
+                <div>
+                  <span className="font-medium text-[var(--muted)]">Secondary keywords: </span>
+                  <span className="text-[var(--foreground)]">
+                    {editing.seoMeta.secondaryKeywords?.join(", ") || "—"}
+                  </span>
+                </div>
+              </div>
+              {editing.seoMeta.featuredImageDescription || editing.seoMeta.featuredImageAlt ? (
+                <div className="space-y-0.5 border-t border-[var(--line)]/60 pt-2">
+                  <div>
+                    <span className="font-medium text-[var(--muted)]">Featured image brief: </span>
+                    <span>{editing.seoMeta.featuredImageDescription || "—"}</span>
+                  </div>
+                  <div>
+                    <span className="font-medium text-[var(--muted)]">Alt text: </span>
+                    <span>{editing.seoMeta.featuredImageAlt || "—"}</span>
+                  </div>
+                </div>
+              ) : null}
+              {editing.seoMeta.suggestedInternalLinks && editing.seoMeta.suggestedInternalLinks.length > 0 ? (
+                <div className="border-t border-[var(--line)]/60 pt-2">
+                  <span className="font-medium text-[var(--muted)]">Suggested internal links: </span>
+                  <span className="text-[var(--foreground)]">
+                    {editing.seoMeta.suggestedInternalLinks
+                      .map((l) => `${l.anchor} (${l.path})`)
+                      .join(" · ")}
+                  </span>
+                </div>
+              ) : null}
+            </div>
+          ) : null}
+
           <div className="grid gap-3 md:grid-cols-2">
             <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
               Status
@@ -989,6 +1885,201 @@ export default function PlatformBlogPage() {
             </Button>
           </div>
         </form>
+        )}
+      </Modal>
+
+      {/* Detailed Topic Review Modal */}
+      <Modal
+        open={Boolean(reviewTopic)}
+        onClose={() => setReviewTopic(null)}
+        title="Topic Review"
+        size="lg"
+      >
+        {reviewTopic ? (
+          <div className="space-y-4 text-xs">
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge tone={(TOPIC_BADGE[reviewTopic.status] ?? TOPIC_BADGE.pending).tone}>
+                {(TOPIC_BADGE[reviewTopic.status] ?? TOPIC_BADGE.pending).label}
+              </Badge>
+              <Badge
+                tone={
+                  reviewTopic.relevanceScore >= 80
+                    ? "green"
+                    : reviewTopic.relevanceScore >= 60
+                      ? "amber"
+                      : "default"
+                }
+              >
+                Relevance {reviewTopic.relevanceScore}/100
+              </Badge>
+              {reviewTopic.category ? (
+                <span className="font-medium text-[var(--muted)]">{reviewTopic.category}</span>
+              ) : null}
+              <span className="text-[var(--muted)]">Discovered {formatDate(reviewTopic.createdAt)}</span>
+            </div>
+
+            <div>
+              <h4 className="text-base font-semibold text-[var(--foreground)]">{reviewTopic.topic}</h4>
+              {reviewTopic.description ? (
+                <p className="mt-1 text-sm leading-relaxed text-[var(--muted)]">{reviewTopic.description}</p>
+              ) : null}
+            </div>
+
+            {reviewTopic.scoreBreakdown ? (
+              <div className="grid gap-2 rounded-lg border border-[var(--line)] bg-[var(--chip-bg)]/35 p-3 sm:grid-cols-5">
+                {[
+                  ["Niche", reviewTopic.scoreBreakdown.nicheRelevance],
+                  ["Audience", reviewTopic.scoreBreakdown.audienceRelevance],
+                  ["Service Fit", reviewTopic.scoreBreakdown.serviceRelevance],
+                  ["Opportunity", reviewTopic.scoreBreakdown.contentOpportunity],
+                  ["Research", reviewTopic.scoreBreakdown.researchQuality],
+                ].map(([label, val]) => (
+                  <div key={String(label)} className="rounded bg-white p-2 text-center">
+                    <div className="text-[11px] text-[var(--muted)]">{label}</div>
+                    <div className="text-sm font-bold text-[var(--foreground)]">{val}/20</div>
+                  </div>
+                ))}
+              </div>
+            ) : null}
+
+            <div className="grid gap-2 rounded-lg border border-[var(--line)] bg-white p-3 md:grid-cols-2">
+              <div>
+                <strong className="text-[var(--foreground)]">Primary Keyword:</strong>{" "}
+                <span className="text-[var(--muted)]">{reviewTopic.targetKeyword || "—"}</span>
+              </div>
+              <div>
+                <strong className="text-[var(--foreground)]">Secondary Keywords:</strong>{" "}
+                <span className="text-[var(--muted)]">
+                  {reviewTopic.secondaryKeywords.length > 0 ? reviewTopic.secondaryKeywords.join(", ") : "—"}
+                </span>
+              </div>
+              <div>
+                <strong className="text-[var(--foreground)]">Target Audience:</strong>{" "}
+                <span className="text-[var(--muted)]">{reviewTopic.targetAudience || "—"}</span>
+              </div>
+              <div>
+                <strong className="text-[var(--foreground)]">Search Intent:</strong>{" "}
+                <span className="text-[var(--muted)]">{reviewTopic.searchIntent || "—"}</span>
+              </div>
+              <div className="md:col-span-2">
+                <strong className="text-[var(--foreground)]">Search Demand:</strong>{" "}
+                <span className="text-[var(--muted)]">Unavailable (not estimated)</span>
+              </div>
+              {reviewTopic.relevanceReason ? (
+                <div className="md:col-span-2">
+                  <strong className="text-[var(--foreground)]">Why relevant:</strong>{" "}
+                  <span className="text-[var(--muted)]">{reviewTopic.relevanceReason}</span>
+                </div>
+              ) : null}
+              {reviewTopic.contentOpportunity ? (
+                <div className="md:col-span-2">
+                  <strong className="text-[var(--foreground)]">Content opportunity:</strong>{" "}
+                  <span className="text-[var(--muted)]">{reviewTopic.contentOpportunity}</span>
+                </div>
+              ) : null}
+            </div>
+
+            {reviewTopic.outline.length > 0 ? (
+              <div className="rounded-lg border border-[var(--line)] bg-white p-3">
+                <p className="mb-1.5 font-semibold text-[var(--foreground)]">Suggested Outline</p>
+                <ol className="list-decimal space-y-1 pl-4 text-[var(--muted)]">
+                  {reviewTopic.outline.map((sec, i) => (
+                    <li key={i}>{sec}</li>
+                  ))}
+                </ol>
+              </div>
+            ) : null}
+
+            <div className="space-y-2">
+              <p className="font-semibold text-[var(--foreground)]">Research Evidence</p>
+              {reviewTopic.researchSources && reviewTopic.researchSources.length > 0 ? (
+                <div className="max-h-56 space-y-2 overflow-y-auto pr-1">
+                  {reviewTopic.researchSources.map((src, i) => (
+                    <div key={`${src.url}-${i}`} className="rounded-lg border border-[var(--line)] bg-white p-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div>
+                          <a
+                            href={src.url}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="inline-flex items-center gap-1 font-semibold text-[var(--brand-active)] hover:underline"
+                          >
+                            {src.title || src.url} <ExternalLink size={11} />
+                          </a>
+                          {src.publisher ? (
+                            <p className="text-[11px] font-medium text-[var(--muted)]">{src.publisher}</p>
+                          ) : null}
+                        </div>
+                        {src.publishedDate ? (
+                          <span className="shrink-0 text-[11px] text-[var(--muted)]">
+                            {src.publishedDate.slice(0, 10)}
+                          </span>
+                        ) : null}
+                      </div>
+                      <p className="mt-0.5 truncate font-mono text-[11px] text-[var(--muted)]">{src.url}</p>
+                      {src.snippet ? (
+                        <p className="mt-1 leading-relaxed text-[var(--foreground)]/85">{src.snippet}</p>
+                      ) : null}
+                    </div>
+                  ))}
+                </div>
+              ) : reviewTopic.supportingUrls.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {reviewTopic.supportingUrls.map((u, idx) => (
+                    <a
+                      key={u}
+                      href={u}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1 text-[var(--brand-active)] hover:underline"
+                    >
+                      Source {idx + 1} <ExternalLink size={11} />
+                    </a>
+                  ))}
+                </div>
+              ) : (
+                <p className="text-[var(--muted)]">No research sources attached.</p>
+              )}
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--line)] pt-3">
+              {reviewTopic.status === "pending" ? (
+                <>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    onClick={() => void handleRejectTopic(reviewTopic)}
+                  >
+                    <X size={13} /> Reject
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="primary"
+                    onClick={() => void handleApproveTopic(reviewTopic)}
+                  >
+                    <Check size={13} /> Approve Topic
+                  </Button>
+                </>
+              ) : reviewTopic.status === "approved" ? (
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={generatingTopicId === reviewTopic.id}
+                  onClick={() => {
+                    const target = reviewTopic;
+                    setReviewTopic(null);
+                    void handleGenerateFromTopic(target);
+                  }}
+                >
+                  <Sparkles size={13} /> Generate Blog
+                </Button>
+              ) : null}
+              <Button type="button" variant="secondary" onClick={() => setReviewTopic(null)}>
+                Close
+              </Button>
+            </div>
+          </div>
+        ) : null}
       </Modal>
     </div>
   );
