@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Building2, Check, Globe, MapPin, Search, Sparkles, X } from "lucide-react";
+import { Building2, Check, Globe, MapPin, Search, X } from "lucide-react";
 import { Modal } from "@/components/ui/Modal";
 import { Button } from "@/components/ui/Button";
 import { Field, FormError, humanize, inputClass } from "@/components/ui/Field";

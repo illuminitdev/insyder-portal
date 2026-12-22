@@ -1,4 +1,4 @@
-import { pgTable, text, timestamp, integer, index, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, pgTable, text, timestamp, integer, index, uniqueIndex } from "drizzle-orm/pg-core";
 import { tenants, workspaces } from "./identity.js";
 import { accounts } from "./accounts.js";
 
@@ -75,6 +75,11 @@ export const sources = pgTable(
     publisher: text("publisher"),
     title: text("title"),
     contentFingerprint: text("content_fingerprint"),
+    /** Groups syndicated copies under one original source (Feature 02) */
+    originId: text("origin_id"),
+    /** buyer_published | procurement_notice | third_party */
+    sourceKind: text("source_kind").notNull().default("third_party"),
+    revokedAt: timestamp("revoked_at", { withTimezone: true }),
     /** ISO-3166 alpha-2 derived from the source URL (normalized region match) */
     country: text("country"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -109,6 +114,11 @@ export const evidence = pgTable(
     extractionVersion: text("extraction_version").notNull().default("1"),
     providerRequestRef: text("provider_request_ref"),
     stale: integer("stale").notNull().default(0),
+    eventType: text("event_type").notNull().default("general_signal"),
+    /** active | stale | revoked */
+    status: text("status").notNull().default("active"),
+    revision: integer("revision").notNull().default(1),
+    isContrary: boolean("is_contrary").notNull().default(false),
     eventFingerprint: text("event_fingerprint"),
     /** Gate 5: acceptance requires reviewed evidence */
     reviewedAt: timestamp("reviewed_at", { withTimezone: true }),

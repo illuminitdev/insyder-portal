@@ -19,7 +19,6 @@ import {
   Search,
   Settings2,
   SkipForward,
-  Sparkles,
   Trash2,
   X,
 } from "lucide-react";
@@ -626,7 +625,7 @@ export default function PlatformBlogPage() {
               : "text-[var(--muted)] hover:bg-[var(--chip-bg)] hover:text-[var(--foreground)]"
           }`}
         >
-          <Sparkles size={15} />
+          <Search size={15} />
           AI Topic Discovery ({topics.filter((t) => t.status === "pending").length} pending)
         </button>
         <button
@@ -830,7 +829,7 @@ export default function PlatformBlogPage() {
                   className="h-9 min-w-[240px] flex-1 rounded-lg border border-[var(--line)] px-3 text-sm"
                 />
                 <Button type="submit" variant="primary" disabled={discovering}>
-                  <Sparkles size={15} /> {discovering ? "Discovering…" : "Discover Topics"}
+                  <Search size={15} /> {discovering ? "Discovering…" : "Discover Topics"}
                 </Button>
               </div>
               <div className="grid gap-2 md:grid-cols-2">
@@ -1219,7 +1218,7 @@ export default function PlatformBlogPage() {
                                 disabled={isGenerating}
                                 onClick={() => void handleGenerateFromTopic(t)}
                               >
-                                <Sparkles size={13} />
+                                <FileText size={13} />
                                 {isGenerating ? "Generating…" : "Generate blog"}
                               </Button>
                               <Button
@@ -1625,7 +1624,7 @@ export default function PlatformBlogPage() {
                   onClick={() => void handleRegeneratePost()}
                   disabled={regeneratingPost || reviewingPost}
                 >
-                  <Sparkles size={13} />
+                  <RefreshCw size={13} />
                   {regeneratingPost ? "Regenerating…" : "Regenerate Article"}
                 </Button>
               </div>
@@ -2073,7 +2072,7 @@ export default function PlatformBlogPage() {
                     void handleGenerateFromTopic(target);
                   }}
                 >
-                  <Sparkles size={13} /> Generate Blog
+                  <FileText size={13} /> Generate Blog
                 </Button>
               ) : null}
               <Button type="button" variant="secondary" onClick={() => setReviewTopic(null)}>
