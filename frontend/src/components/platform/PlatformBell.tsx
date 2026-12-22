@@ -1,36 +1,18 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Gauge, MessageSquareText, UserPlus, UserX, Users } from "lucide-react";
+import { Gauge, UserPlus, UserX, Users } from "lucide-react";
 import { BellMenu, type BellItem } from "@/components/layout/AttentionBell";
 import { useActiveInterval } from "@/hooks/useActiveInterval";
 import { ACCESS_REQUESTS_CHANGED, getPlatformOverview, listAccessRequests, listPlatformWorkspaces } from "@/lib/api/platform";
-import { platformSupport, SUPPORT_CHANGED } from "@/lib/api/support";
 
 /** Platform header bell: companies and workspaces that need the app owner's attention. */
 export function PlatformBell() {
   const [items, setItems] = useState<BellItem[]>([]);
 
   const load = useCallback(async () => {
-    const [ov, ws, ar, sup] = await Promise.allSettled([
-      getPlatformOverview(),
-      listPlatformWorkspaces(),
-      listAccessRequests("pending"),
-      platformSupport.inbox("open"),
-    ]);
+    const [ov, ws, ar] = await Promise.allSettled([getPlatformOverview(), listPlatformWorkspaces(), listAccessRequests("pending")]);
     const next: BellItem[] = [];
-    if (sup.status === "fulfilled") {
-      const unread = sup.value.tickets.filter((t) => t.unread);
-      next.push({
-        key: "support",
-        Icon: MessageSquareText,
-        label: "Unread messages in your inbox",
-        count: unread.length,
-        href: "/platform/inbox",
-        times: unread.map((t) => t.lastMessageAt),
-        entries: unread.slice(0, 3).map((t) => ({ label: `${t.companyName}: ${t.subject}`, href: `/platform/inbox?id=${t.id}` })),
-      });
-    }
     if (ar.status === "fulfilled") {
       next.push({
         key: "access-requests",
@@ -74,11 +56,7 @@ export function PlatformBell() {
     void load();
     const onChange = () => void load();
     window.addEventListener(ACCESS_REQUESTS_CHANGED, onChange);
-    window.addEventListener(SUPPORT_CHANGED, onChange);
-    return () => {
-      window.removeEventListener(ACCESS_REQUESTS_CHANGED, onChange);
-      window.removeEventListener(SUPPORT_CHANGED, onChange);
-    };
+    return () => window.removeEventListener(ACCESS_REQUESTS_CHANGED, onChange);
   }, [load]);
   useActiveInterval(() => void load(), 60_000);
 

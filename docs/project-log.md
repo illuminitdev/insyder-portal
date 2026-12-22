@@ -232,12 +232,3 @@ Last synced: 2026-12-03.
   first), `docs/new-device-setup.md` (install, every .env variable, run, tests, migrations), `docs/project-log.md`
   (portable copy of this file + current status/next + working preferences). README links START-HERE.
   Keep `docs/project-log.md` in step with this change log before switching devices.
-- 2026-12-17 — Contact + Inbox (in-app only, nothing is emailed). Migration 0031 (applied 2026-12-17 with `npm run db:migrate`
-  in backend): `support_tickets`, `support_messages`. Members write to their tenant admin; tenant admins (and workspaces
-  without one) to the platform admin. `services/support.ts`, `routes/v1/support.ts` (`/v1/workspaces/:ws/support…`,
-  `/v1/platform/support…`). Tenant admin can forward to the platform admin, whose replies show as "Insyder team".
-  Login "Reset password" now files a request (`POST /v1/auth/password-help`, same answer for unknown emails, one open
-  request per person); the admin issues a temporary password from the inbox (shown once, must be changed at login).
-  UI: Contact in the account menu, Profile and Settings (`[portal]/settings/contact`); Inbox in the admin portal
-  (`[portal]/inbox`) and platform (`/platform/inbox`), unread counts in the menu, bell groups `support_inbox` /
-  `support_replies`. Shared components in `components/support/`. Tests: `src/test/support.test.ts` (needs TEST_DATABASE_URL).

@@ -52,8 +52,6 @@ const envSchema = z.object({
   WORKER_POLL_SECONDS: z.coerce.number().int().min(1).max(300).optional(),
   /** "HH:MM" UTC time of the daily monitor run; default 03:30 UTC (9:00 AM India) */
   MONITOR_DAILY_TIME_UTC: z.string().optional(),
-  /** Shared secret to purge the marketing site's ISR blog cache (POST /api/blog/revalidate) */
-  BLOG_REVALIDATE_SECRET: z.string().optional().default(""),
 });
 
 export type Env = z.infer<typeof envSchema>;

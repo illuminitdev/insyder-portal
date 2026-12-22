@@ -188,8 +188,6 @@ export async function resetMemberPassword(input: {
   membershipId: string;
   newPassword: string;
   actorUserId: string;
-  /** Temporary password: they must choose their own at the next login */
-  mustChangePassword?: boolean;
 }) {
   if (input.newPassword.length < 8) throw validationError("Password must be at least 8 characters");
   const db = getDb();
@@ -223,7 +221,7 @@ export async function resetMemberPassword(input: {
     .update(users)
     .set({
       passwordHash: await hashPassword(input.newPassword),
-      mustChangePassword: input.mustChangePassword ?? false,
+      mustChangePassword: false,
       passwordChangedAt: new Date(),
     })
     .where(eq(users.id, row.userId));

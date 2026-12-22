@@ -34,7 +34,6 @@ const SECTION_TEXT: Record<string, string | Partial<Record<string, string>>> = {
   work: "Your task queue. Do the next task and record the outcome. Nothing is ever sent automatically.",
   outreach: "Tasks, drafts and your work queue. Drafts are never sent automatically.",
   members: "Invite people and give each one a role: researcher, sales reviewer, SDR, analyst or partner.",
-  inbox: "Messages and password requests from your members. Reply here, or forward them to the Insyder team.",
   workspaces: "Each workspace has its own accounts, offer, settings, users and CRM connection.",
   reports: "Outcomes: which researched leads became pipeline and revenue.",
   shared: "Handoffs shared with you. You only see the fields that were shared.",

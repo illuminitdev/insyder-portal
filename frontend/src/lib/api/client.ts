@@ -19,8 +19,6 @@ const NEVER_CACHE = [
   /^\/v1\/imports\//,
   /\/research-runs(\?|$)/,
   /\/imports(\?|$)/,
-  // Conversations: a reply should show on the next refresh
-  /\/support(\/|\?|$)/,
 ];
 const getCache = new Map<string, { data: unknown; at: number }>();
 const inFlight = new Map<string, Promise<unknown>>();
