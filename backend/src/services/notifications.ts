@@ -16,7 +16,6 @@ import {
 import { hasCapability, type Capability } from "../auth/permissions.js";
 import { accountScope, type MembershipContext } from "../middleware/requireMembership.js";
 import { newId } from "../utils/ids.js";
-import { unreadSupportFor } from "./support.js";
 
 /** One thing inside a bell group, linking straight to where it's handled */
 export type NotificationEntry = { label: string; href: string };
@@ -29,7 +28,7 @@ export type NotificationEntry = { label: string; href: string };
  */
 export type NotificationItem = {
   key: string;
-  kind: "tasks" | "review" | "returned" | "decided" | "shared" | "handoff_reply" | "changes" | "accepted" | "email_reply" | "support";
+  kind: "tasks" | "review" | "returned" | "decided" | "shared" | "handoff_reply" | "changes" | "accepted" | "email_reply";
   label: string;
   detail: string | null;
   href: string;
@@ -277,12 +276,7 @@ export async function notificationsFor(m: MembershipContext, email: string): Pro
         ),
       ),
   );
-  // Contact messages. Never allowed to take the whole bell down (e.g. migration not applied yet)
-  const supportPromise = unreadSupportFor(m).catch((err: unknown) => {
-    console.warn("[notifications] contact messages unavailable:", err instanceof Error ? err.message : err);
-    return { inbox: [], replies: [] };
-  });
-  const [mine, queueRows, decisions, shared, replies, changes, ready, accepted, emailReplies, support] = await Promise.all([
+  const [mine, queueRows, decisions, shared, replies, changes, ready, accepted, emailReplies] = await Promise.all([
     minePromise,
     queuePromise,
     decisionsPromise,
@@ -292,33 +286,7 @@ export async function notificationsFor(m: MembershipContext, email: string): Pro
     readyPromise,
     acceptedPromise,
     emailRepliesPromise,
-    supportPromise,
   ]);
-
-  if (support.inbox.length) {
-    items.push({
-      key: "support_inbox",
-      kind: "support",
-      label: `${support.inbox.length} unread ${plural(support.inbox.length, "message")} in your inbox`,
-      detail: "From members of this workspace",
-      href: "/inbox",
-      count: support.inbox.length,
-      times: timesOf(support.inbox.map((t) => t.at)),
-      entries: support.inbox.slice(0, MAX_ENTRIES).map((t) => ({ label: `${t.name}: ${t.subject}`, href: `/inbox?id=${t.id}` })),
-    });
-  }
-  if (support.replies.length) {
-    items.push({
-      key: "support_replies",
-      kind: "support",
-      label: `${support.replies.length} ${plural(support.replies.length, "update")} on your messages`,
-      detail: null,
-      href: "/settings/contact",
-      count: support.replies.length,
-      times: timesOf(support.replies.map((t) => t.at)),
-      entries: support.replies.slice(0, MAX_ENTRIES).map((t) => ({ label: t.subject, href: `/settings/contact?id=${t.id}` })),
-    });
-  }
 
   if (emailReplies.length) {
     items.push({

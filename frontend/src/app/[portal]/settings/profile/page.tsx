@@ -1,8 +1,6 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { MessageSquareText } from "lucide-react";
-import { PortalLink } from "@/components/layout/PortalLink";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { updateProfile } from "@/lib/auth/session";
 import { ROLE_LABELS } from "@/lib/auth/capabilities";
@@ -129,21 +127,6 @@ export default function ProfilePage() {
         </form>
       </Card>
       <ChangePasswordCard />
-      <Card className="flex flex-wrap items-center justify-between gap-4">
-        <div className="min-w-0">
-          <h2 className="text-[16px]">Contact</h2>
-          <p className="mt-1 text-sm text-[var(--muted)]">
-            {role === "tenant_admin" ? "Need help? Write to the Insyder team." : "Need help? Write to your tenant admin."}
-          </p>
-        </div>
-        <PortalLink
-          href="/settings/contact"
-          className="inline-flex items-center rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 shadow-2xs transition-all hover:bg-slate-50"
-        >
-          <MessageSquareText size={15} className="mr-1.5" aria-hidden />
-          Send a message
-        </PortalLink>
-      </Card>
     </div>
   );
 }

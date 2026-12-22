@@ -17,13 +17,11 @@ import {
   TrendingUp,
   type LucideIcon,
   MailOpen,
-  MessageSquareText,
 } from "lucide-react";
 import { useActiveInterval } from "../../hooks/useActiveInterval";
 import { usePortal } from "../../hooks/usePortal";
 import { useWorkspace } from "../../hooks/useWorkspace";
 import { listNotifications, markNotifications, type NotificationItem, type NotificationState } from "../../lib/api/notifications";
-import { SUPPORT_CHANGED } from "../../lib/api/support";
 
 /**
  * One bell entry. `times` (when each underlying thing happened) lets the bell count only what
@@ -81,7 +79,6 @@ const ICONS: Record<NotificationItem["kind"], LucideIcon> = {
   changes: Radar,
   accepted: TrendingUp,
   email_reply: MailOpen,
-  support: MessageSquareText,
 };
 
 /**
@@ -120,9 +117,6 @@ export function AttentionBell() {
 
   useEffect(() => {
     void load();
-    const onChange = () => void load();
-    window.addEventListener(SUPPORT_CHANGED, onChange);
-    return () => window.removeEventListener(SUPPORT_CHANGED, onChange);
   }, [load]);
   useActiveInterval(() => void load(), 60_000);
 

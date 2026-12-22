@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { and, eq, inArray, isNull } from "drizzle-orm";
 import Stripe from "stripe";
 import { getEnv, isStripeConfigured, portalUrl, marketingSiteUrl } from "../config/env.js";
@@ -7,7 +8,6 @@ import { hashPassword } from "../auth/password.js";
 import { forgetUserSessions } from "../auth/session.js";
 import { AppError, conflict, notFound, validationError } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
-import { tempPassword } from "../utils/tempPassword.js";
 import { writeAudit } from "./audit.js";
 import { loginDetailsEmail, sendEmail } from "./email.js";
 import { isPlanKey, PLAN_CURRENCY, PLANS, planOf, setTenantPlan, type PlanKey } from "./plans.js";
@@ -131,6 +131,12 @@ export async function startSignup(input: SignupInput, origin?: string) {
   await db.update(signups).set({ stripeSessionId: session.id, updatedAt: new Date() }).where(eq(signups.id, id));
   if (!session.url) throw new AppError(502, "Stripe didn't return a checkout page", "provider_error");
   return { url: session.url };
+}
+
+/** A readable temporary password: 12 characters without look-alikes (0/O, 1/l/I). */
+function tempPassword() {
+  const chars = "ABCDEFGHJKMNPQRSTUVWXYZabcdefghjkmnpqrstuvwxyz23456789";
+  return Array.from({ length: 12 }, () => chars[randomInt(chars.length)]).join("");
 }
 
 /**
