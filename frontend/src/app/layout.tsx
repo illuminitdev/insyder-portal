@@ -18,6 +18,7 @@ const geistMono = Geist_Mono({
 
 const schibsted = Schibsted_Grotesk({
   subsets: ["latin"],
+  weight: ["500", "600", "700", "800"],
   variable: "--font-schibsted",
   display: "swap",
 });

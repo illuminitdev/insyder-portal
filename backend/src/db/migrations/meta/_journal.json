@@ -246,34 +246,6 @@
       "when": 1795700000000,
       "tag": "0034_add_blog_automation_logs",
       "breakpoints": true
-    },
-    {
-      "idx": 35,
-      "version": "7",
-      "when": 1795800000000,
-      "tag": "0035_add_ai_topic_discovery",
-      "breakpoints": true
-    },
-    {
-      "idx": 36,
-      "version": "7",
-      "when": 1795900000000,
-      "tag": "0036_add_blog_editorial_review",
-      "breakpoints": true
-    },
-    {
-      "idx": 37,
-      "version": "7",
-      "when": 1796000000000,
-      "tag": "0037_improve_blog_topics",
-      "breakpoints": true
-    },
-    {
-      "idx": 38,
-      "version": "7",
-      "when": 1796100000000,
-      "tag": "0038_expand_blog_topic_status_check",
-      "breakpoints": true
     }
   ]
 }

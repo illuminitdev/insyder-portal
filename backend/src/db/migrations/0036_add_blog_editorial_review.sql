@@ -1,4 +1,0 @@
-ALTER TABLE blog_posts
-  ADD COLUMN IF NOT EXISTS seo_meta JSONB,
-  ADD COLUMN IF NOT EXISTS research_sources JSONB,
-  ADD COLUMN IF NOT EXISTS quality_review JSONB;

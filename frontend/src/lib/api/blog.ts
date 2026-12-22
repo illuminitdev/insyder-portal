@@ -2,60 +2,7 @@ import { api } from "./client";
 
 export type BlogPostStatus = "draft" | "scheduled" | "published" | "archived";
 export type BlogPostSource = "manual" | "automated";
-export type BlogTopicStatus =
-  | "pending"
-  | "approved"
-  | "rejected"
-  | "generating"
-  | "generated"
-  | "published"
-  | "used"
-  | "skipped";
-
-export type BlogSeoMeta = {
-  primaryKeyword: string;
-  secondaryKeywords: string[];
-  searchIntent: string;
-  suggestedInternalLinks: Array<{ anchor: string; path: string; reason: string }>;
-  featuredImageDescription: string;
-  featuredImageAlt: string;
-  faqs: Array<{ question: string; answer: string }>;
-  unverifiedClaims?: string[];
-};
-
-export type BlogResearchSource = {
-  title: string;
-  url: string;
-  publisher?: string | null;
-  publishedDate?: string | null;
-  author?: string | null;
-  snippet?: string;
-};
-
-export type TopicScoreBreakdown = {
-  nicheRelevance: number;
-  audienceRelevance: number;
-  serviceRelevance: number;
-  contentOpportunity: number;
-  researchQuality: number;
-};
-
-export type BlogQualityReviewCriterion = {
-  name: string;
-  score: number;
-  notes: string;
-};
-
-export type BlogQualityReview = {
-  overallScore: number;
-  summary: string;
-  criteria: BlogQualityReviewCriterion[];
-  issues: string[];
-  suggestedCorrections: string[];
-  unsupportedClaims: string[];
-  reviewedAt: string;
-  disclaimer: string;
-};
+export type BlogTopicStatus = "pending" | "used" | "skipped";
 
 export type AdminBlogPost = {
   id: string;
@@ -71,9 +18,6 @@ export type AdminBlogPost = {
   readingTimeMin: number;
   seoTitle: string | null;
   seoDescription: string | null;
-  seoMeta: BlogSeoMeta | null;
-  researchSources: BlogResearchSource[] | null;
-  qualityReview: BlogQualityReview | null;
   status: BlogPostStatus;
   source: BlogPostSource;
   scheduledFor: string | null;
@@ -85,45 +29,13 @@ export type AdminBlogPost = {
 export type BlogTopic = {
   id: string;
   topic: string;
-  description: string | null;
   targetKeyword: string | null;
-  secondaryKeywords: string[];
   category: string | null;
   angle: string | null;
-  relevanceReason: string | null;
-  targetAudience: string | null;
-  searchIntent: string | null;
-  contentOpportunity: string | null;
-  relevanceScore: number;
-  scoreBreakdown?: TopicScoreBreakdown | null;
-  supportingUrls: string[];
-  researchSources?: BlogResearchSource[];
-  outline: string[];
   priority: number;
   status: BlogTopicStatus;
   usedPostId: string | null;
-  usedPost?: {
-    id: string;
-    title: string;
-    slug: string;
-    status: BlogPostStatus;
-    qualityScore: number | null;
-  } | null;
   createdAt: string;
-};
-
-export type BlogDiscoveryProfile = {
-  websiteName: string;
-  websiteDescription: string;
-  industry: string;
-  productsServices: string;
-  targetAudience: string;
-  primaryKeywords: string[];
-  secondaryKeywords: string[];
-  includedKeywords: string[];
-  excludedKeywords: string[];
-  categories: string[];
-  geography: string;
 };
 
 export type BlogSettings = {
@@ -234,71 +146,48 @@ export async function updateBlogSettings(body: Partial<BlogSettings>) {
   });
 }
 
-export async function runBlogAutomationNow() {
-  return api<{ publishedScheduled: number; generated: number; topicsUsed?: string[]; skippedReason?: string }>(
+export async function runBlogAutomationNow(feedId?: string) {
+  return api<{ publishedScheduled: number; generated: number; skippedReason?: string }>(
     "/v1/admin/blog/run-automation",
-    { method: "POST", body: "{}" },
+    { method: "POST", body: JSON.stringify(feedId ? { feedId } : {}) },
   );
 }
 
-export async function discoverBlogTopics(body?: {
-  focus?: string;
-  count?: number;
-  includeKeywords?: string[];
-  excludeKeywords?: string[];
-}) {
-  return api<{ discovered: number; topics: BlogTopic[] }>("/v1/admin/blog/topics/discover", {
+export type BlogRssFeed = {
+  id: string;
+  name: string;
+  url: string;
+  category: string | null;
+  enabled: boolean;
+  lastFetchedAt: string | null;
+  createdAt: string;
+};
+
+export async function listBlogRssFeeds() {
+  return api<{ feeds: BlogRssFeed[] }>("/v1/admin/blog/feeds");
+}
+
+export async function createBlogRssFeed(body: { name: string; url: string; category?: string | null }) {
+  return api<BlogRssFeed>("/v1/admin/blog/feeds", {
     method: "POST",
-    body: JSON.stringify(body ?? {}),
+    body: JSON.stringify(body),
   });
 }
 
-export async function approveBlogTopic(id: string) {
-  return api<BlogTopic>(`/v1/admin/blog/topics/${encodeURIComponent(id)}/approve`, {
-    method: "POST",
-    body: "{}",
+export async function updateBlogRssFeed(
+  id: string,
+  body: Partial<{ name: string; url: string; category: string | null; enabled: boolean }>,
+) {
+  return api<BlogRssFeed>(`/v1/admin/blog/feeds/${encodeURIComponent(id)}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
   });
 }
 
-export async function rejectBlogTopic(id: string) {
-  return api<BlogTopic>(`/v1/admin/blog/topics/${encodeURIComponent(id)}/reject`, {
-    method: "POST",
-    body: "{}",
+export async function deleteBlogRssFeed(id: string) {
+  return api<{ deleted: boolean }>(`/v1/admin/blog/feeds/${encodeURIComponent(id)}`, {
+    method: "DELETE",
   });
-}
-
-export async function generateBlogFromTopic(id: string) {
-  return api<AdminBlogPost>(
-    `/v1/admin/blog/topics/${encodeURIComponent(id)}/generate`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-}
-
-export async function rerunPostQualityReview(id: string) {
-  return api<AdminBlogPost>(
-    `/v1/admin/blog/${encodeURIComponent(id)}/review`,
-    { method: "POST", body: JSON.stringify({}) },
-  );
-}
-
-export async function regenerateBlogPost(id: string, instruction?: string) {
-  return api<AdminBlogPost>(
-    `/v1/admin/blog/${encodeURIComponent(id)}/regenerate`,
-    { method: "POST", body: JSON.stringify({ instruction: instruction || undefined }) },
-  );
-}
-
-export async function regenerateBlogSection(id: string, sectionHeading: string, instruction?: string) {
-  return api<AdminBlogPost>(
-    `/v1/admin/blog/${encodeURIComponent(id)}/regenerate-section`,
-    {
-      method: "POST",
-      body: JSON.stringify({
-        sectionHeading,
-        instruction: instruction || undefined,
-      }),
-    },
-  );
 }
 
 export type BlogAutomationLog = {
@@ -320,17 +209,6 @@ export type BlogAutomationLogsSummary = {
   totalFetched: number;
   totalDuplicates: number;
 };
-
-export async function getBlogDiscoveryProfile() {
-  return api<BlogDiscoveryProfile>("/v1/admin/blog/discovery-profile");
-}
-
-export async function updateBlogDiscoveryProfile(body: Partial<BlogDiscoveryProfile>) {
-  return api<BlogDiscoveryProfile>("/v1/admin/blog/discovery-profile", {
-    method: "PATCH",
-    body: JSON.stringify(body),
-  });
-}
 
 export async function getBlogAutomationLogs() {
   return api<{ summary: BlogAutomationLogsSummary; logs: BlogAutomationLog[] }>("/v1/admin/blog/logs");
