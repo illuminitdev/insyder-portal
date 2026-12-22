@@ -61,29 +61,52 @@ function tryParseGeminiJson<T>(raw: string): T | null {
   return null;
 }
 
-async function callGeminiJson<T>(systemInstruction: string, userPrompt: string): Promise<T> {
+async function callGeminiRaw(
+  systemInstruction: string,
+  userPrompt: string,
+  mimeType: "application/json" | "text/plain",
+  temperature: number,
+): Promise<{ text: string; finishReason?: string }> {
   const { key, model } = getGeminiConfig();
   const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(key)}`;
 
-  let lastReason = "Gemini API returned invalid JSON.";
-  for (let attempt = 0; attempt < 2; attempt++) {
-    const res = await fetch(endpoint, {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: systemInstruction }] },
-        contents: [{ role: "user", parts: [{ text: userPrompt }] }],
-        generationConfig: {
-          temperature: attempt === 0 ? 0.5 : 0.3,
-          maxOutputTokens: 8192,
-          responseMimeType: "application/json",
-        },
-      }),
-      signal: AbortSignal.timeout(90_000),
-    });
+  let lastReason = `Gemini API returned HTTP 503.`;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    if (attempt > 0) {
+      await new Promise((r) => setTimeout(r, attempt * 1500));
+    }
+
+    let res: Response;
+    try {
+      res = await fetch(endpoint, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: systemInstruction }] },
+          contents: [{ role: "user", parts: [{ text: userPrompt }] }],
+          generationConfig: {
+            temperature: attempt === 0 ? temperature : 0.3,
+            maxOutputTokens: 8192,
+            responseMimeType: mimeType,
+          },
+        }),
+        signal: AbortSignal.timeout(90_000),
+      });
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Network/timeout error";
+      if (attempt < 2) {
+        lastReason = `Gemini request timed out or failed (${msg}).`;
+        continue;
+      }
+      throw providerError(`Gemini request failed after retries: ${msg}`);
+    }
 
     if (!res.ok) {
       const errText = await res.text().catch(() => "");
+      if ((res.status === 503 || res.status === 429) && attempt < 2) {
+        lastReason = `Gemini API temporarily busy (HTTP ${res.status}). Please try again in a moment.`;
+        continue;
+      }
       throw providerError(`Gemini API returned HTTP ${res.status}: ${errText.slice(0, 300)}`);
     }
 
@@ -94,21 +117,36 @@ async function callGeminiJson<T>(systemInstruction: string, userPrompt: string):
       }>;
     };
     const candidate = data.candidates?.[0];
-    const raw = candidate?.content?.parts?.map((p) => p.text ?? "").join("").trim();
+    const raw = candidate?.content?.parts?.map((p) => p.text ?? "").join("").trim() ?? "";
     if (!raw) {
       lastReason = "Gemini API returned an empty response.";
       continue;
     }
+    return { text: raw, finishReason: candidate?.finishReason };
+  }
+
+  throw providerError(lastReason);
+}
+
+async function callGeminiJson<T>(systemInstruction: string, userPrompt: string): Promise<T> {
+  let lastReason = "Gemini API returned invalid JSON.";
+  for (let attempt = 0; attempt < 2; attempt++) {
+    const { text: raw, finishReason } = await callGeminiRaw(
+      systemInstruction,
+      userPrompt,
+      "application/json",
+      attempt === 0 ? 0.5 : 0.3,
+    );
 
     const parsed = tryParseGeminiJson<T>(raw);
     if (parsed !== null) return parsed;
 
     console.warn(
-      `[blogGemini] Invalid JSON on attempt ${attempt + 1} (finishReason=${candidate?.finishReason ?? "unknown"}, len=${raw.length}):`,
+      `[blogGemini] Invalid JSON on attempt ${attempt + 1} (finishReason=${finishReason ?? "unknown"}, len=${raw.length}):`,
       raw.slice(0, 240),
     );
     lastReason =
-      candidate?.finishReason === "MAX_TOKENS"
+      finishReason === "MAX_TOKENS"
         ? "Gemini response exceeded token limit before finishing JSON. Please retry."
         : "Gemini API returned invalid JSON.";
   }
@@ -320,9 +358,14 @@ export async function generateBlogArticleWithGemini(input: {
     "- When discussing buying signals, explicitly distinguish between an observed event, a potential buying signal, and a confirmed purchase intention—never present a signal as proof of purchase readiness.",
     "- Include a meaningful Markdown comparison table or framework only if it genuinely clarifies the topic (do not repeat surrounding prose).",
     "- Include a natural, non-promotional section connecting the topic to Insyder's verified capabilities (never invent features), followed by a strong conclusion, 3-4 relevant FAQs (## Frequently Asked Questions), and a tailored CTA at the end inspired by: 'Turn meaningful buying signals into actionable sales opportunities. Discover how Insyder helps revenue teams identify relevant enterprise accounts and prioritize their outreach.'",
-    "- Do NOT repeat the H1 title at the top of contentMd (the page renders H1 from `title`).",
+    "- Do NOT repeat the H1 title at the top of the article Markdown (the page renders H1 from `title`).",
     "- Only suggest internal links from verifiedInsyderPages.",
-    "- Return strict JSON matching the requested schema.",
+    "",
+    "OUTPUT FORMAT (follow this exact two-part delimiter format, do NOT put the Markdown inside JSON):",
+    "===METADATA_JSON===",
+    "{ ...JSON matching metadataSchema... }",
+    "===ARTICLE_MARKDOWN===",
+    "...1,100 to 1,700 words of clean Markdown (## H2 and ### H3 sections, optional table, FAQs, contextual Insyder section, tailored CTA)...",
   ].join("\n");
 
   const userPrompt = JSON.stringify(
@@ -338,11 +381,10 @@ export async function generateBlogArticleWithGemini(input: {
         publishedDate: s.publishedDate,
         snippet: s.snippet,
       })),
-      outputSchema: {
+      metadataSchema: {
         title: "SEO-friendly H1 article title",
         slug: "url-friendly-kebab-case-slug",
         excerpt: "Engaging 1-2 sentence summary (max 240 chars)",
-        contentMd: "1,100 to 1,700 words of clean Markdown (## H2 and ### H3 sections, optional table, FAQs, contextual Insyder section, tailored CTA)",
         seoTitle: "SEO meta title (max 65 chars)",
         metaDescription: "SEO meta description (max 155 chars)",
         primaryKeyword: "Primary SEO keyword",
@@ -358,8 +400,29 @@ export async function generateBlogArticleWithGemini(input: {
     2,
   );
 
-  const parsed = await callGeminiJson<Record<string, unknown>>(systemInstruction, userPrompt);
-  const contentMd = String(parsed.contentMd ?? "").replace(/^#\s+[^\n]+\n+/, "").trim();
+  const { text: rawOutput } = await callGeminiRaw(systemInstruction, userPrompt, "text/plain", 0.5);
+  const mdMarker = "===ARTICLE_MARKDOWN===";
+  const metaMarker = "===METADATA_JSON===";
+  const mdIdx = rawOutput.indexOf(mdMarker);
+
+  let parsed: Record<string, unknown> = {};
+  let contentMd = "";
+
+  if (mdIdx !== -1) {
+    const metaPart = rawOutput.slice(0, mdIdx).replace(metaMarker, "").trim();
+    parsed = tryParseGeminiJson<Record<string, unknown>>(metaPart) ?? {};
+    contentMd = rawOutput.slice(mdIdx + mdMarker.length).trim();
+  } else {
+    const jsonFallback = tryParseGeminiJson<Record<string, unknown>>(rawOutput);
+    if (jsonFallback) {
+      parsed = jsonFallback;
+      contentMd = String(jsonFallback.contentMd ?? "").trim();
+    } else {
+      contentMd = rawOutput.trim();
+    }
+  }
+
+  contentMd = contentMd.replace(/^#\s+[^\n]+\n+/, "").trim();
   if (contentMd.length < 300) {
     throw providerError("Gemini returned insufficient article content.");
   }
