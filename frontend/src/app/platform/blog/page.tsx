@@ -100,12 +100,11 @@ function toSlug(s: string): string {
     .replace(/^-+|-+$/g, "");
 }
 
-function toDatetimeLocalValue(iso: string | null): string {
+function toDateInputValue(iso: string | null): string {
   if (!iso) return "";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "";
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  return d.toISOString().slice(0, 10);
 }
 
 /** Lightweight preview renderer for Markdown inside the Platform HQ editor. */
@@ -1859,19 +1858,22 @@ export default function PlatformBlogPage() {
             </label>
             {form.status === "scheduled" ? (
               <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
-                Scheduled For
+                Scheduled Date
                 <input
-                  type="datetime-local"
+                  type="date"
                   required
-                  value={toDatetimeLocalValue(form.scheduledFor ?? null)}
+                  value={toDateInputValue(form.scheduledFor ?? null)}
                   onChange={(e) =>
                     setForm((f) => ({
                       ...f,
-                      scheduledFor: e.target.value ? new Date(e.target.value).toISOString() : null,
+                      scheduledFor: e.target.value ? `${e.target.value}T00:00:00.000Z` : null,
                     }))
                   }
                   className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-sm text-[var(--foreground)]"
                 />
+                <span className="block text-[11px] font-normal text-[var(--muted)]">
+                  Publishes on this date when the daily cron runs (09:00 UTC / 2:30 PM IST).
+                </span>
               </label>
             ) : null}
           </div>

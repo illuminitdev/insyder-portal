@@ -117,11 +117,12 @@ export async function runBlogAutomation(opts: {
 
   let publishedScheduled = 0;
 
-  // Publish any due scheduled posts first
+  // Publish any due scheduled posts first (any post scheduled for today's date or earlier)
+  const dayEnd = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate(), 23, 59, 59, 999));
   const duePosts = await db
     .select()
     .from(blogPosts)
-    .where(and(eq(blogPosts.status, "scheduled"), lte(blogPosts.scheduledFor, now)))
+    .where(and(eq(blogPosts.status, "scheduled"), lte(blogPosts.scheduledFor, dayEnd)))
     .orderBy(asc(blogPosts.scheduledFor));
 
   for (const post of duePosts) {
