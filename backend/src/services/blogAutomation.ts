@@ -1,8 +1,8 @@
 import { and, asc, desc, eq, gte, lte, sql } from "drizzle-orm";
 import { getDb } from "../db/client.js";
-import { blogAutomationLogs, blogPosts, blogTopics, type BlogRunTrigger } from "../db/schema/index.js";
+import { blogAutomationLogs, blogPosts, type BlogRunTrigger } from "../db/schema/index.js";
 import { getBlogSettings, revalidateMarketingBlog } from "./blog.js";
-import { generateFromPendingTopics } from "./blogTopicsAi.js";
+import { importCuratedPostsFromRss } from "./blogRss.js";
 
 async function recordRunLog(input: {
   trigger: BlogRunTrigger;
@@ -72,16 +72,17 @@ export async function listBlogAutomationLogs(limit = 50) {
  * Daily blog automation run (triggered by Vercel Cron or manually in Platform HQ):
  * 1. Check daily published count against configured dailyLimit.
  * 2. Publish due scheduled posts first (oldest first).
- * 3. Fill remaining daily slots from pending `blog_topics` (discovering new topics via Exa if needed)
- *    and generating AI articles with Exa Answer.
+ * 3. Fill remaining daily slots from enabled RSS feeds.
  */
 export async function runBlogAutomation(opts: {
   forceOne?: boolean;
   trigger?: BlogRunTrigger;
+  feedId?: string;
 } = {}): Promise<{
   publishedScheduled: number;
   generated: number;
-  topicsUsed: string[];
+  duplicatesSkipped: number;
+  feedsChecked: string[];
   skippedReason?: string;
 }> {
   const trigger: BlogRunTrigger = opts.trigger ?? "cron";
@@ -110,7 +111,8 @@ export async function runBlogAutomation(opts: {
     return {
       publishedScheduled: 0,
       generated: 0,
-      topicsUsed: [],
+      duplicatesSkipped: 0,
+      feedsChecked: [],
       skippedReason: "daily_limit_reached",
     };
   }
@@ -130,10 +132,6 @@ export async function runBlogAutomation(opts: {
       .update(blogPosts)
       .set({ status: "published", publishedAt: now, updatedAt: now })
       .where(eq(blogPosts.id, post.id));
-    await db
-      .update(blogTopics)
-      .set({ status: "published" })
-      .where(eq(blogTopics.usedPostId, post.id));
     publishedToday++;
     publishedScheduled++;
     void revalidateMarketingBlog(post.slug);
@@ -149,26 +147,27 @@ export async function runBlogAutomation(opts: {
       status: "success",
       note: "published_scheduled_only",
     });
-    return { publishedScheduled, generated: 0, topicsUsed: [] };
+    return { publishedScheduled, generated: 0, duplicatesSkipped: 0, feedsChecked: [] };
   }
 
-  // Generate original AI articles from pending topics (1 on manual, or up to remaining dailyLimit on cron)
+  // Fill remaining daily slots from enabled RSS feeds (1 slot on manual forceOne, or up to dailyLimit on cron)
   const slots = opts.forceOne ? 1 : Math.max(1, dailyLimit - publishedToday);
-  const res = await generateFromPendingTopics(slots);
+  const rssResult = await importCuratedPostsFromRss(slots, opts.feedId);
 
   await recordRunLog({
     trigger,
-    feedsChecked: res.topicsUsed,
-    fetchedCount: res.generated,
-    duplicatesSkipped: 0,
+    feedsChecked: rssResult.feedsChecked,
+    fetchedCount: rssResult.imported,
+    duplicatesSkipped: rssResult.duplicatesSkipped,
     scheduledPublished: publishedScheduled,
-    status: res.generated > 0 || publishedScheduled > 0 ? "success" : "skipped",
-    note: res.generated === 0 && publishedScheduled === 0 ? "no_topics_generated" : undefined,
+    status: rssResult.imported > 0 || publishedScheduled > 0 ? "success" : "skipped",
+    note: rssResult.imported === 0 && publishedScheduled === 0 ? "no_new_rss_items" : undefined,
   });
 
   return {
     publishedScheduled,
-    generated: res.generated,
-    topicsUsed: res.topicsUsed,
+    generated: rssResult.imported,
+    duplicatesSkipped: rssResult.duplicatesSkipped,
+    feedsChecked: rssResult.feedsChecked,
   };
 }
