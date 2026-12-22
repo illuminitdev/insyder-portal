@@ -3,7 +3,8 @@
 import { useState, useEffect } from "react";
 import { useRouter } from "next/navigation";
 import { login, requestAccess } from "@/lib/auth/session";
-import { ArrowRight, Building2, Lock, Mail, User } from "lucide-react";
+import { requestPasswordHelp } from "@/lib/api/support";
+import { ArrowRight, Building2, Lock, Mail, MessageSquareText, User } from "lucide-react";
 
 type Mode = "login" | "register" | "forgot";
 
@@ -40,6 +41,7 @@ export default function LoginPage() {
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [companyName, setCompanyName] = useState("");
+  const [note, setNote] = useState("");
   const [requested, setRequested] = useState(false);
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -64,7 +66,7 @@ export default function LoginPage() {
       ? "Sign in to continue to your workspace."
       : mode === "register"
         ? "Request access to join your company workspace."
-        : "Enter your email and we’ll help you recover access.";
+        : "Enter your email and we’ll ask your admin for a new password.";
 
   function switchMode(next: Mode) {
     setMode(next);
@@ -116,7 +118,11 @@ export default function LoginPage() {
                 );
                 return;
               }
-              setInfo("Password reset isn’t available yet. Contact your workspace admin.");
+              await requestPasswordHelp(email, note.trim());
+              setRequested(true);
+              setInfo(
+                "If this email has an account, your admin has been asked to reset the password. They’ll contact you with a temporary one.",
+              );
             } catch (err) {
               setError(err instanceof Error ? err.message : "Something went wrong");
             } finally {
@@ -176,6 +182,23 @@ export default function LoginPage() {
             </label>
           ) : null}
 
+          {mode === "forgot" ? (
+            <label className="auth-field">
+              <span className="auth-field__label">Note for your admin (optional)</span>
+              <span className="auth-field__control">
+                <MessageSquareText size={17} strokeWidth={1.6} className="auth-field__icon" aria-hidden />
+                <input
+                  className="auth-field__input auth-field__input--lead"
+                  type="text"
+                  value={note}
+                  onChange={(e) => setNote(e.target.value)}
+                  placeholder="e.g. best time to call me"
+                  maxLength={500}
+                />
+              </span>
+            </label>
+          ) : null}
+
           {mode !== "forgot" ? (
             <div className="auth-field">
               <label htmlFor="auth-password" className="auth-field__label">
@@ -213,7 +236,7 @@ export default function LoginPage() {
           ) : null}
           {info ? <p className="auth-msg">{info}</p> : null}
 
-          <button type="submit" className="auth-submit" disabled={busy || (mode === "register" && requested)}>
+          <button type="submit" className="auth-submit" disabled={busy || (mode !== "login" && requested)}>
             {busy
               ? "Please wait…"
               : mode === "login"
@@ -222,7 +245,9 @@ export default function LoginPage() {
                   ? requested
                     ? "Request sent"
                     : <>Request access <ArrowRight size={16} strokeWidth={2} aria-hidden /></>
-                  : "Continue"}
+                  : requested
+                    ? "Request sent"
+                    : "Send request to admin"}
           </button>
 
           {mode === "login" ? (

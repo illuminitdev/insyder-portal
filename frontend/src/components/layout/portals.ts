@@ -48,6 +48,7 @@ const settings = (extra: PortalItem[] = []): PortalSection => ({
     ...extra,
     { href: "/settings/profile", label: "Profile" },
     { href: "/settings/how-it-works", label: "How it works" },
+    { href: "/settings/contact", label: "Contact" },
   ],
 });
 
@@ -123,6 +124,7 @@ export const PORTALS: Record<PortalKey, Portal> = {
       },
       reports,
       { key: "members", label: "Members", Icon: Users, items: [{ href: "/members", label: "Members" }] },
+      { key: "inbox", label: "Inbox", Icon: Inbox, items: [{ href: "/inbox", label: "Inbox" }] },
       {
         key: "workspaces",
         label: "Workspaces",
@@ -326,7 +328,7 @@ export function portalHome(portal: Portal, can: Can): string {
 }
 
 /** First path segments of pages that live inside a portal ("/accounts/…", "/outreach/…"). */
-const PORTAL_PAGES = /^\/(overview|discover|accounts|outreach|reports|members|workspaces|settings|shared)(\/|\?|$)/;
+const PORTAL_PAGES = /^\/(overview|discover|accounts|outreach|reports|members|inbox|workspaces|settings|shared)(\/|\?|$)/;
 
 export function isPortalPage(path: string) {
   return PORTAL_PAGES.test(path);
