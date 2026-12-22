@@ -69,6 +69,10 @@ function PlaybookForm({
   const [industries, setIndustries] = useState((source?.rules.industries ?? []).join(", "));
   const [windowDays, setWindowDays] = useState<string>(source?.rules.eventWindowDays ? String(source.rules.eventWindowDays) : "");
   const [requiredPhrase, setRequiredPhrase] = useState(source?.rules.requiredPhrase ?? "");
+  const [primaryEventType, setPrimaryEventType] = useState(source?.rules.primaryEventType ?? "new_facility");
+  const [supportingEventTypes, setSupportingEventTypes] = useState(
+    (source?.rules.supportingEventTypes ?? ["network_recruitment", "expansion", "infra_hiring"]).join(", "),
+  );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -149,6 +153,8 @@ function PlaybookForm({
       industries: split(industries),
       eventWindowDays: windowDays ? Number(windowDays) : null,
       requiredPhrase: requiredPhrase.trim(),
+      primaryEventType: primaryEventType.trim() || undefined,
+      supportingEventTypes: split(supportingEventTypes),
     };
     setBusy(true);
     setError(null);
@@ -365,6 +371,26 @@ function PlaybookForm({
                 maxLength={60}
               />
             </Field>
+            <div className="grid gap-3 md:grid-cols-2">
+              <Field label="Primary opportunity event type">
+                <input
+                  id="pb-primary-event"
+                  className={inputClass}
+                  value={primaryEventType}
+                  onChange={(e) => setPrimaryEventType(e.target.value)}
+                  placeholder="new_facility"
+                />
+              </Field>
+              <Field label="Supporting event types (comma-separated)">
+                <input
+                  id="pb-supporting-events"
+                  className={inputClass}
+                  value={supportingEventTypes}
+                  onChange={(e) => setSupportingEventTypes(e.target.value)}
+                  placeholder="network_recruitment, expansion, infra_hiring"
+                />
+              </Field>
+            </div>
           </div>
         </div>
         <FormError message={error} />
@@ -519,6 +545,7 @@ function PlaybookCard({
             p.rules.industries.length ? p.rules.industries.join(", ") : null,
             p.rules.eventWindowDays ? `${p.rules.eventWindowDays}-day events` : null,
             p.rules.requiredPhrase ? `must mention “${p.rules.requiredPhrase}”` : null,
+            p.rules.primaryEventType ? `pair: ${p.rules.primaryEventType}` : null,
           ]
             .filter(Boolean)
             .join(" · ")}

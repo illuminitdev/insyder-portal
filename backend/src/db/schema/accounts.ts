@@ -29,6 +29,12 @@ export const accounts = pgTable(
     name: text("name").notNull(),
     domain: text("domain"),
     country: text("country"),
+    industry: text("industry"),
+    sizeBand: text("size_band"),
+    technologies: text("technologies").array().notNull().default([]),
+    growthSignal: text("growth_signal"),
+    /** prospect | customer | blocked */
+    customerStatus: text("customer_status").notNull().default("prospect"),
     legalName: text("legal_name"),
     /** manual | import | discovery */
     source: text("source").notNull().default("manual"),

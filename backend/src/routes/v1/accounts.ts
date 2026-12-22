@@ -1,5 +1,5 @@
 import type { FastifyInstance } from "fastify";
-import { and, asc, desc, eq, getTableColumns, inArray, isNotNull, isNull, sql, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, inArray, isNotNull, isNull, ne, sql, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "../../db/client.js";
 import {
@@ -60,7 +60,11 @@ export async function accountRoutes(app: FastifyInstance) {
         .parse(req.query);
       const where: SQL[] = [accountScope(m)];
       where.push(q.archived === "only" ? isNotNull(accounts.archivedAt) : isNull(accounts.archivedAt));
-      if (q.source) where.push(eq(accounts.source, q.source));
+      if (q.source) {
+        where.push(eq(accounts.source, q.source));
+      } else {
+        where.push(ne(accounts.source, "market_map"));
+      }
       if (q.acceptanceState) where.push(eq(accounts.acceptanceState, q.acceptanceState));
       if (q.researchState) where.push(eq(accounts.researchState, q.researchState));
       if (q.ownerUserId) where.push(eq(accounts.ownerUserId, q.ownerUserId));
