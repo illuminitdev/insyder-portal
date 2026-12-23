@@ -40,7 +40,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
   await app.register(multipart, {
     limits: {
       fileSize: 25 * 1024 * 1024, // 25 MB max per uploaded guide/signal
-      files: 1,
+      files: 5,
     },
   });
   // Each protected route authenticates once in its preHandler (one session lookup per request)
