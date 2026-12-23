@@ -146,21 +146,18 @@ export function freeResourceDownloadEmail(input: {
   const hasAttachment = Boolean(input.attachment);
   const badgeLabel = input.resourceType === "signal" ? "FREE SIGNAL" : "FREE GUIDE";
   const safeBadgeLabel = escapeHtml(badgeLabel);
-  const safeFileName = input.attachment?.filename ? escapeHtml(input.attachment.filename) : null;
 
   const text = [
     `Hi ${first},`,
     "",
     hasAttachment
-      ? `Thanks for requesting "${input.resourceTitle}" from Insyder. Your copy (${input.attachment!.filename}) is attached to this email, or you can download it anytime below:`
+      ? `Thanks for requesting "${input.resourceTitle}" from Insyder. Your copy is attached to this email, or you can download it using the link below:`
       : `Thanks for requesting "${input.resourceTitle}" from Insyder. Download your copy below:`,
     "",
     input.downloadUrl,
     "",
-    `Want to see how Insyder surfaces buying signals automatically? Visit ${siteUrl}`,
-    "",
     "You received this email because you requested this resource on the Insyder website.",
-    `Insyder — ${siteUrl}`,
+    "Insyder",
   ].join("\n");
 
   const safeFirst = escapeHtml(first);
@@ -225,17 +222,12 @@ export function freeResourceDownloadEmail(input: {
                 <tr>
                   <td style="padding:16px 18px;">
                     <div style="font-size:11px;font-weight:700;letter-spacing:0.8px;color:#0E6B67;margin:0 0 6px;">${safeBadgeLabel}</div>
-                    <div style="font-size:16px;font-weight:700;line-height:1.4;color:#0D1B2A;margin:0${safeFileName ? " 0 8px" : ""};">${safeTitle}</div>
-                    ${
-                      safeFileName
-                        ? `<div style="font-size:12px;line-height:1.4;color:#5B6777;">Attached file: <strong style="color:#0D1B2A;">${safeFileName}</strong></div>`
-                        : ""
-                    }
+                    <div style="font-size:16px;font-weight:700;line-height:1.4;color:#0D1B2A;margin:0;">${safeTitle}</div>
                   </td>
                 </tr>
               </table>
 
-              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 20px;">
+              <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin:0 0 22px;">
                 <tr>
                   <td align="left">
                     <!--[if mso]>
@@ -257,11 +249,6 @@ export function freeResourceDownloadEmail(input: {
                 </tr>
               </table>
 
-              <p style="margin:0 0 22px;font-size:12px;line-height:1.55;color:#5B6777;">
-                If the button doesn't work, copy and paste this link into your browser:<br />
-                <a href="${safeDownloadUrl}" style="color:#0E6B67;text-decoration:underline;word-break:break-all;">${safeDownloadUrl}</a>
-              </p>
-
               <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #ECE8DC;">
                 <tr>
                   <td style="padding-top:16px;font-size:13px;line-height:1.55;color:#5B6777;">
@@ -275,7 +262,7 @@ export function freeResourceDownloadEmail(input: {
           <tr>
             <td bgcolor="#FAF8F3" style="background-color:#FAF8F3;padding:18px 28px;border-top:1px solid #E6E1D3;">
               <p style="margin:0 0 6px;font-size:12px;line-height:1.5;color:#5B6777;">
-                <strong>Insyder</strong> &middot; <a href="${safeSiteUrl}" style="color:#0E6B67;text-decoration:none;">${safeSiteUrl}</a>
+                <strong>Insyder</strong> &middot; <a href="${safeSiteUrl}" style="color:#0E6B67;text-decoration:none;">Visit website</a>
               </p>
               <p style="margin:0;font-size:11px;line-height:1.5;color:#6E7A8A;">
                 You received this email because you requested this ${safeTypeLabel} on the Insyder website.

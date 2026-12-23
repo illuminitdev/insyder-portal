@@ -77,15 +77,17 @@ export async function getPresignedDownloadUrl(input: {
   key: string;
   fileName: string;
   expiresInSeconds?: number;
+  disposition?: "attachment" | "inline";
 }): Promise<string> {
   const env = getEnv();
   const safeName = input.fileName.replace(/["\r\n]/g, "_");
+  const disp = input.disposition ?? "attachment";
   return getSignedUrl(
     getS3Client(),
     new GetObjectCommand({
       Bucket: env.STORAGE_BUCKET.trim(),
       Key: input.key,
-      ResponseContentDisposition: `attachment; filename="${safeName}"`,
+      ResponseContentDisposition: `${disp}; filename="${safeName}"`,
     }),
     { expiresIn: input.expiresInSeconds ?? 900 },
   );
