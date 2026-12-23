@@ -128,6 +128,7 @@ export default function PlatformResourcesPage() {
   const [status, setStatus] = useState<FreeResourceStatus>("published");
   const [formFields, setFormFields] = useState<ResourceFormField[]>(DEFAULT_RESOURCE_FORM_FIELDS);
   const [file, setFile] = useState<File | null>(null);
+  const [replaceFile, setReplaceFile] = useState(false);
 
   const loadDocuments = useCallback(async () => {
     try {
@@ -188,6 +189,7 @@ export default function PlatformResourcesPage() {
     setStatus("published");
     setFormFields(DEFAULT_RESOURCE_FORM_FIELDS);
     setFile(null);
+    setReplaceFile(false);
     setFormError(null);
     setEditorOpen(true);
   }
@@ -205,6 +207,7 @@ export default function PlatformResourcesPage() {
     setStatus(r.status);
     setFormFields(r.formFieldsJson?.length ? r.formFieldsJson : DEFAULT_RESOURCE_FORM_FIELDS);
     setFile(null);
+    setReplaceFile(false);
     setFormError(null);
     setEditorOpen(true);
   }
@@ -788,9 +791,9 @@ export default function PlatformResourcesPage() {
                     <p className="truncate text-xs font-medium text-[var(--ink)]">
                       {coverImageFile ? coverImageFile.name : "Uploaded cover image"}
                     </p>
-                    <p className="text-[11px] text-[var(--muted)]">
-                      {coverImageFile ? "Ready to upload" : "Saved in Neon Object Storage"}
-                    </p>
+                    {coverImageFile ? (
+                      <p className="text-[11px] text-[var(--muted)]">Ready to upload</p>
+                    ) : null}
                   </div>
                 </div>
                 <button
@@ -827,13 +830,51 @@ export default function PlatformResourcesPage() {
 
           <div>
             <label className="mb-1 block text-xs font-medium text-[var(--ink)]">
-              Document File {editing ? `(leave blank to keep ${editing.fileName})` : "(PDF, DOCX, CSV, etc. up to 25 MB)"}
+              Document File (PDF, DOCX, CSV, etc. up to 25 MB)
             </label>
-            <input
-              type="file"
-              onChange={(e) => setFile(e.target.files?.[0] ?? null)}
-              className="block w-full text-xs text-[var(--muted)] file:mr-3 file:rounded-lg file:border file:border-[var(--line)] file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-[var(--ink)]"
-            />
+            {file || (editing && !replaceFile) ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-2.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-white text-[var(--navy)]">
+                    <FileText className="h-5 w-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-medium text-[var(--ink)]">
+                      {file ? file.name : editing!.fileName}
+                    </p>
+                    <p className="text-[11px] text-[var(--muted)]">
+                      {file ? `${formatBytes(file.size)} · Ready to upload` : formatBytes(editing!.fileSize)}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (file) {
+                      setFile(null);
+                    } else {
+                      setReplaceFile(true);
+                    }
+                  }}
+                  aria-label="Remove or replace document file"
+                  title="Remove or replace document file"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-white text-[var(--muted)] hover:text-red-600"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-[var(--line)] bg-[#fafaf8] p-2.5">
+                <input
+                  type="file"
+                  onChange={(e) => {
+                    setFile(e.target.files?.[0] ?? null);
+                    setReplaceFile(false);
+                  }}
+                  className="block w-full text-xs text-[var(--muted)] file:mr-3 file:rounded-lg file:border file:border-[var(--line)] file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-[var(--ink)]"
+                />
+              </div>
+            )}
           </div>
 
           <div className="space-y-3 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-3">
