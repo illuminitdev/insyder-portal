@@ -309,6 +309,20 @@
       "when": 1796600000000,
       "tag": "0043_add_predictive_opportunities",
       "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796700000000,
+      "tag": "0044_add_free_resources",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796800000000,
+      "tag": "0045_add_resource_request_status",
+      "breakpoints": true
     }
   ]
 }

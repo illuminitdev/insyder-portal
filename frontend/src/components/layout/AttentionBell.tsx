@@ -295,14 +295,18 @@ export function BellMenu({
       </button>
 
       {open ? (
-        <div className="absolute right-0 top-11 z-40 w-[22rem] overflow-hidden rounded-xl border border-[var(--line)] bg-white shadow-[0_12px_32px_rgba(23,44,64,0.12)]">
-          <div className="flex items-center justify-between border-b border-[var(--line)] px-4 py-3">
-            <p className="text-[13.5px] font-semibold text-[var(--foreground)]">Notifications</p>
-            {pending.length > 0 ? <span className="text-xs text-[var(--muted)]">{total} new</span> : null}
+        <div className="absolute right-0 top-11 z-40 w-[min(24rem,calc(100vw-2rem))] overflow-hidden rounded-2xl border border-[var(--line)] bg-white shadow-[0_16px_40px_rgba(13,27,42,0.14)]">
+          <div className="flex items-center justify-between border-b border-[var(--line)] bg-[#fafaf8] px-3.5 py-2.5">
+            <p className="text-sm font-semibold text-[var(--foreground)]">Notifications</p>
+            {pending.length > 0 ? (
+              <span className="rounded-full bg-[var(--chip-bg)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-[var(--muted)]">
+                {total} new
+              </span>
+            ) : null}
           </div>
 
           {pending.length > 0 ? (
-            <div className="flex items-center gap-1 border-b border-[var(--line)] px-3 py-2">
+            <div className="flex items-center gap-1 border-b border-[var(--line)] px-2.5 py-1.5">
               <button
                 type="button"
                 onClick={() => markRead(pending)}
@@ -324,43 +328,47 @@ export function BellMenu({
           ) : null}
 
           {pending.length > 0 ? (
-            <ul className="max-h-96 overflow-y-auto py-1">
+            <ul className="max-h-[26rem] divide-y divide-[var(--line)]/60 overflow-y-auto">
               {pending.map((item) => {
                 const { key, Icon, label, detail, count, href } = item;
                 const fresh = newCount(item);
                 return (
-                  <li key={key} className={`group/item relative ${item.quiet ? "border-t border-[var(--line)] bg-[var(--table-head)]" : ""}`}>
+                  <li key={key} className={`group/item relative ${item.quiet ? "bg-[var(--table-head)]" : ""}`}>
                     <Link
                       href={href}
                       onClick={() => {
                         markRead([item]);
                         setOpen(false);
                       }}
-                      className={`flex items-start gap-3 px-4 py-2.5 text-[13px] transition-colors hover:bg-[var(--chip-bg)] ${
+                      className={`flex items-start gap-2.5 px-3.5 ${
+                        item.entries?.length ? "pt-2.5 pb-1" : "py-2.5"
+                      } text-[13px] transition-colors hover:bg-[#fafaf8] ${
                         fresh ? "text-[var(--foreground)]" : "text-[var(--muted)]"
                       }`}
                     >
                       <span
-                        className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${
+                        className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${
                           fresh ? "bg-[var(--brand-tint)] text-[var(--brand-active)]" : "bg-[var(--chip-bg)] text-[var(--muted)]"
                         }`}
                       >
-                        <Icon size={16} strokeWidth={1.75} aria-hidden />
+                        <Icon size={15} strokeWidth={1.75} aria-hidden />
                       </span>
                       <span className="min-w-0 flex-1 pr-14">
-                        <span className={fresh ? "font-medium" : ""}>{label}</span>
+                        <span className={`block leading-snug ${fresh ? "font-semibold" : "font-medium"}`}>{label}</span>
                         {detail ? <span className="mt-0.5 block text-xs text-[var(--muted)]">{detail}</span> : null}
                       </span>
                       <span
-                        className={`absolute right-4 top-3 rounded-full px-2 py-0.5 text-[11px] font-semibold group-hover/item:opacity-0 ${
-                          fresh ? "bg-[var(--brand)] text-[var(--on-brand)]" : "bg-[var(--chip-bg)] text-[var(--muted)]"
+                        className={`absolute right-3.5 top-2.5 rounded-full px-2 py-0.5 text-[11px] font-semibold tabular-nums group-hover/item:opacity-0 ${
+                          fresh
+                            ? "bg-[var(--brand-tint)] text-[var(--brand-active)]"
+                            : "bg-[var(--chip-bg)] text-[var(--muted)]"
                         }`}
                       >
                         {fresh ? `${fresh} new` : count}
                       </span>
                     </Link>
                     {item.entries?.length ? (
-                      <ul className="-mt-1 pb-2 pl-[60px] pr-4">
+                      <ul className="pb-2 pl-[52px] pr-3.5 space-y-0.5">
                         {item.entries.map((e) => (
                           <li key={e.href + e.label}>
                             <Link
@@ -369,10 +377,9 @@ export function BellMenu({
                                 markRead([item]);
                                 setOpen(false);
                               }}
-                              className="flex items-center gap-1.5 truncate rounded-md py-1 text-[12px] text-[var(--foreground)] hover:text-[var(--brand-active)]"
+                              className="block truncate py-0.5 text-[12px] text-[var(--muted)] transition-colors hover:text-[var(--foreground)]"
                             >
-                              <span className="h-1 w-1 shrink-0 rounded-full bg-[var(--muted)]" aria-hidden />
-                              <span className="truncate">{e.label}</span>
+                              {e.label}
                             </Link>
                           </li>
                         ))}

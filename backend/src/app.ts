@@ -1,6 +1,7 @@
 import Fastify from "fastify";
 import cors from "@fastify/cors";
 import cookie from "@fastify/cookie";
+import multipart from "@fastify/multipart";
 import { getEnv } from "./config/env.js";
 import { errorHandler } from "./middleware/errorHandler.js";
 import { healthRoutes } from "./routes/health.js";
@@ -36,6 +37,12 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
     methods: ["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   });
   await app.register(cookie);
+  await app.register(multipart, {
+    limits: {
+      fileSize: 25 * 1024 * 1024, // 25 MB max per uploaded guide/signal
+      files: 1,
+    },
+  });
   // Each protected route authenticates once in its preHandler (one session lookup per request)
   app.decorateRequest("actor", null);
 

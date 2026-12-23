@@ -58,6 +58,12 @@ const envSchema = z.object({
   GEMINI_API_KEY: z.string().optional().default(""),
   /** Gemini model name (default gemini-3.5-flash-lite) */
   GEMINI_MODEL: z.string().optional().default("gemini-3.5-flash-lite"),
+  /** Neon Object Storage (S3-compatible) */
+  AWS_ACCESS_KEY_ID: z.string().optional().default(""),
+  AWS_SECRET_ACCESS_KEY: z.string().optional().default(""),
+  AWS_ENDPOINT_URL_S3: z.string().optional().default(""),
+  AWS_REGION: z.string().optional().default("ap-southeast-1"),
+  STORAGE_BUCKET: z.string().optional().default("resources"),
 });
 
 export type Env = z.infer<typeof envSchema>;
