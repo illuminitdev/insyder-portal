@@ -17,6 +17,7 @@ import {
   Search,
   Trash2,
   Users,
+  X,
 } from "lucide-react";
 import { PageHeader } from "@/components/layout/PageHeader";
 import { LoadingState } from "@/components/common/LoadingState";
@@ -123,6 +124,7 @@ export default function PlatformResourcesPage() {
   const [formHeading, setFormHeading] = useState("");
   const [coverImageUrl, setCoverImageUrl] = useState("");
   const [coverImageFile, setCoverImageFile] = useState<File | null>(null);
+  const [coverPreviewUrl, setCoverPreviewUrl] = useState<string | null>(null);
   const [status, setStatus] = useState<FreeResourceStatus>("published");
   const [formFields, setFormFields] = useState<ResourceFormField[]>(DEFAULT_RESOURCE_FORM_FIELDS);
   const [file, setFile] = useState<File | null>(null);
@@ -154,6 +156,16 @@ export default function PlatformResourcesPage() {
       setLeadsError(e instanceof Error ? e.message : "Could not load lead submissions");
     }
   }, [leadStatus, leadResourceId, leadSearch]);
+
+  useEffect(() => {
+    if (!coverImageFile) {
+      setCoverPreviewUrl(null);
+      return;
+    }
+    const url = URL.createObjectURL(coverImageFile);
+    setCoverPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [coverImageFile]);
 
   useEffect(() => {
     void loadDocuments();
@@ -761,23 +773,56 @@ export default function PlatformResourcesPage() {
 
           <div>
             <label className="mb-1 block text-xs font-medium text-[var(--ink)]">
-              Cover Image (optional — upload PNG/JPG/WebP or paste an image URL)
+              Cover Image (optional)
             </label>
-            <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-2.5">
-              <input
-                type="file"
-                accept="image/*"
-                onChange={(e) => setCoverImageFile(e.target.files?.[0] ?? null)}
-                className="block w-full text-xs text-[var(--muted)] file:mr-3 file:rounded-lg file:border file:border-[var(--line)] file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-[var(--ink)]"
-              />
-              <input
-                type="url"
-                value={coverImageUrl}
-                onChange={(e) => setCoverImageUrl(e.target.value)}
-                placeholder="Or paste an image URL (https://...)"
-                className="w-full rounded-lg border border-[var(--line)] bg-white px-3 py-1.5 text-xs"
-              />
-            </div>
+            {coverPreviewUrl || coverImageUrl ? (
+              <div className="flex items-center justify-between gap-3 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-2.5">
+                <div className="flex min-w-0 items-center gap-3">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={coverPreviewUrl || coverImageUrl}
+                    alt="Cover preview"
+                    className="h-12 w-20 shrink-0 rounded-md border border-[var(--line)] object-cover bg-white"
+                  />
+                  <div className="min-w-0">
+                    <p className="truncate text-xs font-medium text-[var(--ink)]">
+                      {coverImageFile ? coverImageFile.name : "Uploaded cover image"}
+                    </p>
+                    <p className="text-[11px] text-[var(--muted)]">
+                      {coverImageFile ? "Ready to upload" : "Saved in Neon Object Storage"}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCoverImageFile(null);
+                    setCoverImageUrl("");
+                  }}
+                  aria-label="Remove cover image"
+                  title="Remove cover image"
+                  className="flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-[var(--line)] bg-white text-[var(--muted)] hover:text-red-600"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-2.5">
+                <input
+                  type="file"
+                  accept="image/*"
+                  onChange={(e) => setCoverImageFile(e.target.files?.[0] ?? null)}
+                  className="block w-full text-xs text-[var(--muted)] file:mr-3 file:rounded-lg file:border file:border-[var(--line)] file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-[var(--ink)]"
+                />
+                <input
+                  type="url"
+                  value={coverImageUrl}
+                  onChange={(e) => setCoverImageUrl(e.target.value)}
+                  placeholder="Or paste an external image URL (https://...)"
+                  className="w-full rounded-lg border border-[var(--line)] bg-white px-3 py-1.5 text-xs"
+                />
+              </div>
+            )}
           </div>
 
           <div>
