@@ -121,6 +121,8 @@ export default function PlatformResourcesPage() {
   const [category, setCategory] = useState("");
   const [description, setDescription] = useState("");
   const [formHeading, setFormHeading] = useState("");
+  const [coverImageUrl, setCoverImageUrl] = useState("");
+  const [coverImageFile, setCoverImageFile] = useState<File | null>(null);
   const [status, setStatus] = useState<FreeResourceStatus>("published");
   const [formFields, setFormFields] = useState<ResourceFormField[]>(DEFAULT_RESOURCE_FORM_FIELDS);
   const [file, setFile] = useState<File | null>(null);
@@ -169,6 +171,8 @@ export default function PlatformResourcesPage() {
     setCategory("");
     setDescription("");
     setFormHeading("Get your free copy");
+    setCoverImageUrl("");
+    setCoverImageFile(null);
     setStatus("published");
     setFormFields(DEFAULT_RESOURCE_FORM_FIELDS);
     setFile(null);
@@ -184,6 +188,8 @@ export default function PlatformResourcesPage() {
     setCategory(r.category ?? "");
     setDescription(r.description);
     setFormHeading(r.formHeading ?? "");
+    setCoverImageUrl(r.coverImageUrl ?? "");
+    setCoverImageFile(null);
     setStatus(r.status);
     setFormFields(r.formFieldsJson?.length ? r.formFieldsJson : DEFAULT_RESOURCE_FORM_FIELDS);
     setFile(null);
@@ -205,9 +211,12 @@ export default function PlatformResourcesPage() {
     fd.set("description", description.trim());
     if (category.trim()) fd.set("category", category.trim());
     if (formHeading.trim()) fd.set("formHeading", formHeading.trim());
+    if (coverImageUrl.trim()) fd.set("coverImageUrl", coverImageUrl.trim());
+    else if (editing) fd.set("coverImageUrl", "");
     fd.set("status", status);
     fd.set("formFieldsJson", JSON.stringify(formFields));
     if (file) fd.set("file", file);
+    if (coverImageFile) fd.set("coverImage", coverImageFile);
 
     setSaving(true);
     try {
@@ -748,6 +757,27 @@ export default function PlatformResourcesPage() {
               className="w-full rounded-lg border border-[var(--line)] px-3 py-2 text-sm"
               required
             />
+          </div>
+
+          <div>
+            <label className="mb-1 block text-xs font-medium text-[var(--ink)]">
+              Cover Image (optional — upload PNG/JPG/WebP or paste an image URL)
+            </label>
+            <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-2.5">
+              <input
+                type="file"
+                accept="image/*"
+                onChange={(e) => setCoverImageFile(e.target.files?.[0] ?? null)}
+                className="block w-full text-xs text-[var(--muted)] file:mr-3 file:rounded-lg file:border file:border-[var(--line)] file:bg-white file:px-3 file:py-1.5 file:text-xs file:font-medium file:text-[var(--ink)]"
+              />
+              <input
+                type="url"
+                value={coverImageUrl}
+                onChange={(e) => setCoverImageUrl(e.target.value)}
+                placeholder="Or paste an image URL (https://...)"
+                className="w-full rounded-lg border border-[var(--line)] bg-white px-3 py-1.5 text-xs"
+              />
+            </div>
           </div>
 
           <div>

@@ -42,18 +42,25 @@ function parseFormFields(raw: string | undefined): ResourceFormField[] | undefin
 async function readMultipartResource(req: FastifyRequest, requireFile: boolean) {
   const fields: Record<string, string> = {};
   let uploaded: { fileName: string; mimeType: string; buffer: Buffer } | undefined;
+  let coverImage: { fileName: string; mimeType: string; buffer: Buffer } | undefined;
 
   for await (const part of req.parts()) {
     if (part.type === "file") {
-      if (!uploaded) {
-        const buffer = await part.toBuffer();
+      const buffer = await part.toBuffer();
+      if (part.fieldname === "coverImage") {
+        if (buffer.length > 0) {
+          coverImage = {
+            fileName: part.filename || "cover.png",
+            mimeType: part.mimetype || "image/png",
+            buffer,
+          };
+        }
+      } else if (!uploaded && buffer.length > 0) {
         uploaded = {
           fileName: part.filename || "document.pdf",
           mimeType: part.mimetype || "application/pdf",
           buffer,
         };
-      } else {
-        await part.toBuffer();
       }
     } else {
       fields[part.fieldname] = typeof part.value === "string" ? part.value : String(part.value ?? "");
@@ -64,7 +71,7 @@ async function readMultipartResource(req: FastifyRequest, requireFile: boolean) 
     throw validationError("A document file is required");
   }
 
-  return { fields, uploaded };
+  return { fields, uploaded, coverImage };
 }
 
 /** Platform HQ endpoints for managing free guides & signals. */
@@ -83,7 +90,7 @@ export async function adminResourceRoutes(app: FastifyInstance) {
   });
 
   app.post("/v1/admin/resources", adminOnly, async (req, reply) => {
-    const { fields, uploaded } = await readMultipartResource(req, true);
+    const { fields, uploaded, coverImage } = await readMultipartResource(req, true);
     const meta = z
       .object({
         type: z.enum(freeResourceTypes),
@@ -103,6 +110,7 @@ export async function adminResourceRoutes(app: FastifyInstance) {
       formFieldsJson,
       createdBy: req.actor!.userId,
       file: uploaded!,
+      coverImage,
     });
     reply.status(201);
     return created;
@@ -111,7 +119,7 @@ export async function adminResourceRoutes(app: FastifyInstance) {
   app.patch("/v1/admin/resources/:id", adminOnly, async (req) => {
     const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
     if (req.isMultipart()) {
-      const { fields, uploaded } = await readMultipartResource(req, false);
+      const { fields, uploaded, coverImage } = await readMultipartResource(req, false);
       const meta = z
         .object({
           type: z.enum(freeResourceTypes).optional(),
@@ -125,7 +133,7 @@ export async function adminResourceRoutes(app: FastifyInstance) {
         })
         .parse(fields);
       const formFieldsJson = parseFormFields(fields.formFieldsJson);
-      return updateAdminResource(id, { ...meta, formFieldsJson, file: uploaded });
+      return updateAdminResource(id, { ...meta, formFieldsJson, file: uploaded, coverImage });
     }
 
     const body = z

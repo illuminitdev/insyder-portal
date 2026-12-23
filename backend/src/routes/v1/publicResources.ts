@@ -3,6 +3,7 @@ import { z } from "zod";
 import { freeResourceTypes } from "../../db/schema/index.js";
 import {
   getPublicResourceBySlug,
+  getPublicResourceCoverUrl,
   listPublicResources,
   resolveResourceDownloadByToken,
   submitResourceRequest,
@@ -35,7 +36,14 @@ export async function publicResourceRoutes(app: FastifyInstance) {
     return listPublicResources(q);
   });
 
-  // Register /download/:token before /:slug so "download" never matches ":slug"
+  // Register /download/:token and /cover/:id before /:slug
+  app.get("/v1/public/resources/cover/:id", async (req, reply) => {
+    const { id } = z.object({ id: z.string().trim().min(1).max(128) }).parse(req.params);
+    const { k } = z.object({ k: z.string().trim().min(1).max(400) }).parse(req.query);
+    const url = await getPublicResourceCoverUrl(id, k);
+    return reply.redirect(url, 302);
+  });
+
   app.get("/v1/public/resources/download/:token", async (req, reply) => {
     const { token } = z.object({ token: z.string().trim().min(16).max(128) }).parse(req.params);
     const { view } = z.object({ view: z.string().optional() }).parse(req.query);
