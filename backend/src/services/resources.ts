@@ -53,6 +53,11 @@ function buildObjectKey(type: FreeResourceType, id: string, fileName: string): s
   return `${folder}/${id}/${nanoid(8)}-${safe}`;
 }
 
+function buildCoverObjectKey(id: string, fileName: string): string {
+  const safe = fileName.replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 100) || "cover.png";
+  return `covers/${id}/${nanoid(8)}-${safe}`;
+}
+
 function buildPublicDownloadUrl(token: string): string {
   return `${apiPublicUrl()}/v1/public/resources/download/${encodeURIComponent(token)}`;
 }
@@ -108,6 +113,11 @@ export async function createAdminResource(input: {
     mimeType: string;
     buffer: Buffer;
   };
+  coverImage?: {
+    fileName: string;
+    mimeType: string;
+    buffer: Buffer;
+  };
 }) {
   if (!isStorageConfigured()) {
     throw validationError("Object storage is not configured on the server");
@@ -126,6 +136,17 @@ export async function createAdminResource(input: {
     contentType: input.file.mimeType || "application/octet-stream",
   });
 
+  let coverImageUrl = input.coverImageUrl?.trim() || null;
+  if (input.coverImage && input.coverImage.buffer.length > 0) {
+    const coverKey = buildCoverObjectKey(id, input.coverImage.fileName);
+    await uploadResourceObject({
+      key: coverKey,
+      body: input.coverImage.buffer,
+      contentType: input.coverImage.mimeType || "image/png",
+    });
+    coverImageUrl = `${apiPublicUrl()}/v1/public/resources/cover/${encodeURIComponent(id)}?k=${encodeURIComponent(coverKey)}`;
+  }
+
   const now = new Date();
   const db = getDb();
   const [created] = await db
@@ -137,7 +158,7 @@ export async function createAdminResource(input: {
       title: input.title.trim(),
       description: input.description.trim(),
       category: input.category?.trim() || null,
-      coverImageUrl: input.coverImageUrl?.trim() || null,
+      coverImageUrl,
       fileName: input.file.fileName,
       fileKey,
       fileSize: input.file.buffer.length,
@@ -168,6 +189,11 @@ export async function updateAdminResource(
     formFieldsJson?: ResourceFormField[];
     status?: FreeResourceStatus;
     file?: {
+      fileName: string;
+      mimeType: string;
+      buffer: Buffer;
+    };
+    coverImage?: {
       fileName: string;
       mimeType: string;
       buffer: Buffer;
@@ -206,6 +232,22 @@ export async function updateAdminResource(
     nextMimeType = input.file.mimeType || "application/octet-stream";
   }
 
+  let nextCoverImageUrl =
+    input.coverImageUrl !== undefined ? input.coverImageUrl?.trim() || null : existing.coverImageUrl;
+
+  if (input.coverImage && input.coverImage.buffer.length > 0) {
+    if (!isStorageConfigured()) {
+      throw validationError("Object storage is not configured on the server");
+    }
+    const coverKey = buildCoverObjectKey(id, input.coverImage.fileName);
+    await uploadResourceObject({
+      key: coverKey,
+      body: input.coverImage.buffer,
+      contentType: input.coverImage.mimeType || "image/png",
+    });
+    nextCoverImageUrl = `${apiPublicUrl()}/v1/public/resources/cover/${encodeURIComponent(id)}?k=${encodeURIComponent(coverKey)}`;
+  }
+
   const now = new Date();
   const nextStatus = input.status ?? existing.status;
   const publishedAt =
@@ -219,8 +261,7 @@ export async function updateAdminResource(
       title: input.title !== undefined ? input.title.trim() : existing.title,
       description: input.description !== undefined ? input.description.trim() : existing.description,
       category: input.category !== undefined ? input.category?.trim() || null : existing.category,
-      coverImageUrl:
-        input.coverImageUrl !== undefined ? input.coverImageUrl?.trim() || null : existing.coverImageUrl,
+      coverImageUrl: nextCoverImageUrl,
       formHeading: input.formHeading !== undefined ? input.formHeading?.trim() || null : existing.formHeading,
       formFieldsJson: input.formFieldsJson !== undefined ? input.formFieldsJson : existing.formFieldsJson,
       status: nextStatus,
@@ -558,6 +599,23 @@ export async function submitResourceRequest(
       fileName: resource.fileName,
     },
   };
+}
+
+export async function getPublicResourceCoverUrl(id: string, key: string) {
+  if (!key.startsWith(`covers/${id}/`)) {
+    throw notFound("Cover image not found");
+  }
+  return getPresignedDownloadUrl({
+    key,
+    fileName: pathBaseName(key),
+    expiresInSeconds: 3600,
+    disposition: "inline",
+  });
+}
+
+function pathBaseName(key: string) {
+  const parts = key.split("/");
+  return parts[parts.length - 1] || "cover.png";
 }
 
 export async function resolveResourceDownloadByToken(token: string) {
