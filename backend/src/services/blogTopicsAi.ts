@@ -482,37 +482,21 @@ export async function regenerateBlogSection(postId: string, sectionHeading: stri
 }
 
 /** Picks the top approved (or pending) topic (or discovers new ones if queue is empty) and generates up to `maxPosts` drafts. */
+/**
+ * Generates blog articles strictly from `approved` topics in the queue.
+ * Never picks unapproved (`pending`) topics or auto-discovers topics.
+ */
 export async function generateFromPendingTopics(maxPosts = 1): Promise<{
   generated: number;
   topicsUsed: string[];
 }> {
   const db = getDb();
-  let queue = await db
+  const queue = await db
     .select()
     .from(blogTopics)
-    .where(inArray(blogTopics.status, ["approved", "pending"]))
-    .orderBy(
-      sql`CASE WHEN ${blogTopics.status} = 'approved' THEN 0 ELSE 1 END`,
-      desc(blogTopics.relevanceScore),
-      desc(blogTopics.priority),
-      asc(blogTopics.createdAt),
-    )
+    .where(eq(blogTopics.status, "approved"))
+    .orderBy(desc(blogTopics.relevanceScore), desc(blogTopics.priority), asc(blogTopics.createdAt))
     .limit(maxPosts);
-
-  if (queue.length < maxPosts) {
-    await discoverBlogTopics({ count: Math.max(3, maxPosts) });
-    queue = await db
-      .select()
-      .from(blogTopics)
-      .where(inArray(blogTopics.status, ["approved", "pending"]))
-      .orderBy(
-        sql`CASE WHEN ${blogTopics.status} = 'approved' THEN 0 ELSE 1 END`,
-        desc(blogTopics.relevanceScore),
-        desc(blogTopics.priority),
-        asc(blogTopics.createdAt),
-      )
-      .limit(maxPosts);
-  }
 
   let generated = 0;
   const topicsUsed: string[] = [];

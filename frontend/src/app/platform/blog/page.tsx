@@ -52,6 +52,7 @@ import {
   updateBlogDiscoveryProfile,
   updateBlogSettings,
   updateBlogTopic,
+  uploadBlogCoverImage,
   type AdminBlogPost,
   type AdminBlogPostInput,
   type BlogAutomationLog,
@@ -201,6 +202,8 @@ export default function PlatformBlogPage() {
   const [discoverExclude, setDiscoverExclude] = useState("");
   const [discovering, setDiscovering] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
+  const [discoverOpen, setDiscoverOpen] = useState(false);
+  const [addTopicOpen, setAddTopicOpen] = useState(false);
   const [profile, setProfile] = useState<BlogDiscoveryProfile | null>(null);
   const [savingProfile, setSavingProfile] = useState(false);
   const [reviewTopic, setReviewTopic] = useState<BlogTopic | null>(null);
@@ -224,6 +227,7 @@ export default function PlatformBlogPage() {
   const [form, setForm] = useState<AdminBlogPostInput>(EMPTY_FORM);
   const [tagsInput, setTagsInput] = useState("");
   const [savingPost, setSavingPost] = useState(false);
+  const [uploadingCover, setUploadingCover] = useState(false);
   const [reviewingPost, setReviewingPost] = useState(false);
   const [regeneratingPost, setRegeneratingPost] = useState(false);
   const [regenInstruction, setRegenInstruction] = useState("");
@@ -801,54 +805,136 @@ export default function PlatformBlogPage() {
             </div>
           </Card>
 
-          {/* Discover Topics via Exa + Gemini */}
-          <Card>
-            <div className="mb-3 flex flex-wrap items-start justify-between gap-3">
+          {/* Topic Actions Bar */}
+          <Card className="p-3.5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <h3 className="text-sm font-semibold text-[var(--foreground)]">AI Topic Discovery</h3>
+                <h3 className="text-sm font-semibold text-[var(--foreground)]">Topic Actions</h3>
                 <p className="text-xs text-[var(--muted)]">
-                  Uses Exa Search to gather industry research and Google Gemini to evaluate &amp; propose original blog topics tailored to your business.
+                  Discover new topics with Exa + Gemini, add a custom topic, or configure your business profile.
                 </p>
               </div>
-              <Button
-                variant="secondary"
-                className="px-2.5 py-1.5 text-xs"
-                onClick={() => setProfileOpen((o) => !o)}
-              >
-                <Settings2 size={13} />
-                {profileOpen ? "Hide Business Profile" : "Configure Business Profile"}
-              </Button>
-            </div>
-            <form onSubmit={handleDiscoverTopics} className="space-y-2.5">
-              <div className="flex flex-wrap gap-2">
-                <input
-                  type="text"
-                  value={discoverFocus}
-                  onChange={(e) => setDiscoverFocus(e.target.value)}
-                  placeholder="Optional focus (e.g. data center expansion, RevOps, AI infrastructure)"
-                  className="h-9 min-w-[240px] flex-1 rounded-lg border border-[var(--line)] px-3 text-sm"
-                />
-                <Button type="submit" variant="primary" disabled={discovering}>
-                  <Search size={15} /> {discovering ? "Discovering…" : "Discover Topics"}
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  variant={discoverOpen ? "secondary" : "primary"}
+                  onClick={() => {
+                    setDiscoverOpen((o) => !o);
+                    setAddTopicOpen(false);
+                    setProfileOpen(false);
+                  }}
+                >
+                  <Search size={15} />
+                  {discoverOpen ? "Close Discovery" : "AI Topic Discovery"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setAddTopicOpen((o) => !o);
+                    setDiscoverOpen(false);
+                    setProfileOpen(false);
+                  }}
+                >
+                  <Plus size={15} />
+                  {addTopicOpen ? "Close Custom Topic" : "Add Custom Topic"}
+                </Button>
+                <Button
+                  type="button"
+                  variant="secondary"
+                  onClick={() => {
+                    setProfileOpen((o) => !o);
+                    setDiscoverOpen(false);
+                    setAddTopicOpen(false);
+                  }}
+                >
+                  <Settings2 size={14} />
+                  {profileOpen ? "Close Business Profile" : "Business Profile"}
                 </Button>
               </div>
-              <div className="grid gap-2 md:grid-cols-2">
+            </div>
+
+            {discoverOpen ? (
+              <form
+                onSubmit={async (e) => {
+                  await handleDiscoverTopics(e);
+                  setDiscoverOpen(false);
+                }}
+                className="mt-4 space-y-2.5 border-t border-[var(--line)] pt-4"
+              >
+                <div className="flex flex-wrap gap-2">
+                  <input
+                    type="text"
+                    value={discoverFocus}
+                    onChange={(e) => setDiscoverFocus(e.target.value)}
+                    placeholder="Optional focus (e.g. data center expansion, RevOps, AI infrastructure)"
+                    className="h-9 min-w-[240px] flex-1 rounded-lg border border-[var(--line)] px-3 text-sm"
+                  />
+                  <Button type="submit" variant="primary" disabled={discovering}>
+                    <Search size={15} /> {discovering ? "Discovering…" : "Discover Topics"}
+                  </Button>
+                </div>
+                <div className="grid gap-2 md:grid-cols-2">
+                  <input
+                    type="text"
+                    value={discoverInclude}
+                    onChange={(e) => setDiscoverInclude(e.target.value)}
+                    placeholder="Include keywords (comma-separated, e.g. buying signals, hyperscaler)"
+                    className="h-8 rounded-lg border border-[var(--line)] px-3 text-xs"
+                  />
+                  <input
+                    type="text"
+                    value={discoverExclude}
+                    onChange={(e) => setDiscoverExclude(e.target.value)}
+                    placeholder="Exclude keywords (comma-separated, e.g. consumer, crypto)"
+                    className="h-8 rounded-lg border border-[var(--line)] px-3 text-xs"
+                  />
+                </div>
+              </form>
+            ) : null}
+
+            {addTopicOpen ? (
+              <form
+                onSubmit={async (e) => {
+                  await handleAddTopic(e);
+                  setAddTopicOpen(false);
+                }}
+                className="mt-4 grid gap-3 border-t border-[var(--line)] pt-4 md:grid-cols-4"
+              >
                 <input
                   type="text"
-                  value={discoverInclude}
-                  onChange={(e) => setDiscoverInclude(e.target.value)}
-                  placeholder="Include keywords (comma-separated, e.g. buying signals, hyperscaler)"
-                  className="h-8 rounded-lg border border-[var(--line)] px-3 text-xs"
+                  required
+                  value={newTopic}
+                  onChange={(e) => setNewTopic(e.target.value)}
+                  placeholder="Topic title"
+                  className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm md:col-span-2"
                 />
                 <input
                   type="text"
-                  value={discoverExclude}
-                  onChange={(e) => setDiscoverExclude(e.target.value)}
-                  placeholder="Exclude keywords (comma-separated, e.g. consumer, crypto)"
-                  className="h-8 rounded-lg border border-[var(--line)] px-3 text-xs"
+                  value={newKeyword}
+                  onChange={(e) => setNewKeyword(e.target.value)}
+                  placeholder="Target keyword"
+                  className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm"
                 />
-              </div>
-            </form>
+                <input
+                  type="text"
+                  value={newCategory}
+                  onChange={(e) => setNewCategory(e.target.value)}
+                  placeholder="Category (e.g. Infrastructure)"
+                  className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm"
+                />
+                <input
+                  type="text"
+                  value={newAngle}
+                  onChange={(e) => setNewAngle(e.target.value)}
+                  placeholder="Editorial angle / context (optional)"
+                  className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm md:col-span-3"
+                />
+                <Button type="submit" variant="primary" disabled={addingTopic}>
+                  <Plus size={15} /> {addingTopic ? "Adding…" : "Add topic"}
+                </Button>
+              </form>
+            ) : null}
 
             {profileOpen && profile ? (
               <form onSubmit={handleSaveProfile} className="mt-4 space-y-3 border-t border-[var(--line)] pt-4">
@@ -1000,105 +1086,125 @@ export default function PlatformBlogPage() {
             ) : null}
           </Card>
 
-          {/* Add Custom Topic */}
-          <Card>
-            <div className="mb-3">
-              <h3 className="text-sm font-semibold text-[var(--foreground)]">Add Custom Topic</h3>
-            </div>
-            <form onSubmit={handleAddTopic} className="grid gap-3 md:grid-cols-4">
-              <input
-                type="text"
-                required
-                value={newTopic}
-                onChange={(e) => setNewTopic(e.target.value)}
-                placeholder="Topic title"
-                className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm md:col-span-2"
-              />
-              <input
-                type="text"
-                value={newKeyword}
-                onChange={(e) => setNewKeyword(e.target.value)}
-                placeholder="Target keyword"
-                className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm"
-              />
-              <input
-                type="text"
-                value={newCategory}
-                onChange={(e) => setNewCategory(e.target.value)}
-                placeholder="Category (e.g. Infrastructure)"
-                className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm"
-              />
-              <input
-                type="text"
-                value={newAngle}
-                onChange={(e) => setNewAngle(e.target.value)}
-                placeholder="Editorial angle / context (optional)"
-                className="h-9 rounded-lg border border-[var(--line)] px-3 text-sm md:col-span-3"
-              />
-              <Button type="submit" variant="secondary" disabled={addingTopic}>
-                <Plus size={15} /> {addingTopic ? "Adding…" : "Add topic"}
-              </Button>
-            </form>
-          </Card>
-
           {/* Topics Filters */}
-          {topics.length > 0 ? (
-            <Card className="p-3">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <select
-                  value={topicStatusFilter}
-                  onChange={(e) => setTopicStatusFilter(e.target.value)}
-                  className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
-                >
-                  <option value="all">All statuses</option>
-                  <option value="pending">Pending Review</option>
-                  <option value="approved">Approved</option>
-                  <option value="rejected">Rejected</option>
-                  <option value="generating">Generating</option>
-                  <option value="generated">Generated</option>
-                  <option value="published">Published</option>
-                </select>
-                <select
-                  value={topicCategoryFilter}
-                  onChange={(e) => setTopicCategoryFilter(e.target.value)}
-                  className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
-                >
-                  <option value="all">All categories</option>
-                  {[...new Set(topics.map((t) => t.category).filter((c): c is string => Boolean(c)))].map((cat) => (
-                    <option key={cat} value={cat}>
-                      {cat}
-                    </option>
-                  ))}
-                </select>
-                <select
-                  value={topicMinScoreFilter}
-                  onChange={(e) => setTopicMinScoreFilter(Number(e.target.value))}
-                  className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
-                >
-                  <option value={0}>Any relevance score</option>
-                  <option value={80}>Score 80+</option>
-                  <option value={70}>Score 70+</option>
-                  <option value={60}>Score 60+</option>
-                </select>
-                <select
-                  value={topicDateFilter}
-                  onChange={(e) => setTopicDateFilter(e.target.value)}
-                  className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
-                >
-                  <option value="all">Any discovery date</option>
-                  <option value="today">Today</option>
-                  <option value="7d">Last 7 days</option>
-                  <option value="30d">Last 30 days</option>
-                </select>
-              </div>
-            </Card>
-          ) : null}
+          {topics.length > 0 ? (() => {
+            const getTopicStage = (t: BlogTopic): "pending" | "approved" | "generated" | "scheduled" | "published" | "other" => {
+              const linked = t.usedPostId ? postsData.posts.find((p) => p.id === t.usedPostId) : undefined;
+              if (linked?.status === "scheduled") return "scheduled";
+              if (linked?.status === "published" || t.status === "published") return "published";
+              if (t.status === "pending") return "pending";
+              if (t.status === "approved") return "approved";
+              if (t.status === "generating" || t.status === "generated") return "generated";
+              return "other";
+            };
+            const stageCounts = {
+              all: topics.length,
+              pending: 0,
+              approved: 0,
+              generated: 0,
+              scheduled: 0,
+              published: 0,
+              other: 0,
+            };
+            for (const t of topics) {
+              stageCounts[getTopicStage(t)]++;
+            }
+            const stageTabs: Array<{ key: string; label: string; count: number }> = [
+              { key: "all", label: "All", count: stageCounts.all },
+              { key: "pending", label: "Pending Review", count: stageCounts.pending },
+              { key: "approved", label: "Approved", count: stageCounts.approved },
+              { key: "generated", label: "Generated", count: stageCounts.generated },
+              { key: "scheduled", label: "Scheduled", count: stageCounts.scheduled },
+              { key: "published", label: "Published", count: stageCounts.published },
+              ...(stageCounts.other > 0 ? [{ key: "other", label: "Rejected / Other", count: stageCounts.other }] : []),
+            ];
+
+            return (
+              <Card className="space-y-3 p-3.5">
+                <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--line)] pb-3">
+                  {stageTabs.map((tab) => {
+                    const active = topicStatusFilter === tab.key;
+                    return (
+                      <button
+                        key={tab.key}
+                        type="button"
+                        onClick={() => setTopicStatusFilter(tab.key)}
+                        className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                          active
+                            ? "bg-[var(--navy)] text-white"
+                            : "border border-[var(--line)] bg-white text-[var(--muted)] hover:text-[var(--foreground)]"
+                        }`}
+                      >
+                        <span>{tab.label}</span>
+                        <span
+                          className={`rounded-full px-1.5 py-0.5 text-[10px] font-semibold tabular-nums ${
+                            active ? "bg-white/20 text-white" : "bg-[var(--chip-bg)] text-[var(--muted)]"
+                          }`}
+                        >
+                          {tab.count}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <select
+                    value={topicCategoryFilter}
+                    onChange={(e) => setTopicCategoryFilter(e.target.value)}
+                    className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
+                  >
+                    <option value="all">All categories</option>
+                    {[...new Set(topics.map((t) => t.category).filter((c): c is string => Boolean(c)))].map((cat) => (
+                      <option key={cat} value={cat}>
+                        {cat}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={topicMinScoreFilter}
+                    onChange={(e) => setTopicMinScoreFilter(Number(e.target.value))}
+                    className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
+                  >
+                    <option value={0}>Any relevance score</option>
+                    <option value={80}>Score 80+</option>
+                    <option value={70}>Score 70+</option>
+                    <option value={60}>Score 60+</option>
+                  </select>
+                  <select
+                    value={topicDateFilter}
+                    onChange={(e) => setTopicDateFilter(e.target.value)}
+                    className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
+                  >
+                    <option value="all">Any discovery date</option>
+                    <option value="today">Today</option>
+                    <option value="7d">Last 7 days</option>
+                    <option value="30d">Last 30 days</option>
+                  </select>
+                </div>
+              </Card>
+            );
+          })() : null}
 
           {/* Topics List */}
           {(() => {
             const nowMs = Date.now();
             const filteredTopics = topics.filter((t) => {
-              if (topicStatusFilter !== "all" && t.status !== topicStatusFilter) return false;
+              if (topicStatusFilter !== "all") {
+                const linked = t.usedPostId ? postsData.posts.find((p) => p.id === t.usedPostId) : undefined;
+                const stage =
+                  linked?.status === "scheduled"
+                    ? "scheduled"
+                    : linked?.status === "published" || t.status === "published"
+                      ? "published"
+                      : t.status === "pending"
+                        ? "pending"
+                        : t.status === "approved"
+                          ? "approved"
+                          : t.status === "generating" || t.status === "generated"
+                            ? "generated"
+                            : "other";
+                if (stage !== topicStatusFilter) return false;
+              }
               if (topicCategoryFilter !== "all" && t.category !== topicCategoryFilter) return false;
               if (topicMinScoreFilter > 0 && t.relevanceScore < topicMinScoreFilter) return false;
               if (topicDateFilter !== "all") {
@@ -1136,7 +1242,13 @@ export default function PlatformBlogPage() {
                       <div className="flex flex-wrap items-start justify-between gap-4">
                         <div className="min-w-0 flex-1 space-y-2.5">
                           <div className="flex flex-wrap items-center gap-2">
-                            <Badge tone={tb.tone}>{isGenerating ? "Generating…" : tb.label}</Badge>
+                            {linkedPost?.status === "scheduled" ? (
+                              <Badge tone="amber">Scheduled</Badge>
+                            ) : linkedPost?.status === "published" ? (
+                              <Badge tone="green">Published</Badge>
+                            ) : (
+                              <Badge tone={tb.tone}>{isGenerating ? "Generating…" : tb.label}</Badge>
+                            )}
                             {t.relevanceScore > 0 ? (
                               <Badge tone={scoreTone}>Relevance {t.relevanceScore}/100</Badge>
                             ) : null}
@@ -1237,13 +1349,26 @@ export default function PlatformBlogPage() {
                             >
                               Restore
                             </Button>
-                          ) : linkedPost ? (
+                          ) : linkedPost || t.usedPostId ? (
                             <Button
                               variant="secondary"
                               className="px-2.5 py-1.5 text-xs"
-                              onClick={() => openEditPost(linkedPost, "editor")}
+                              onClick={async () => {
+                                if (linkedPost) {
+                                  openEditPost(linkedPost, "editor");
+                                  return;
+                                }
+                                try {
+                                  const all = await listAdminBlogPosts({});
+                                  const found = all.posts.find((p) => p.id === t.usedPostId);
+                                  if (found) openEditPost(found, "editor");
+                                  else setError("Linked blog post could not be found (it may have been deleted).");
+                                } catch (err) {
+                                  setError(err instanceof Error ? err.message : "Could not load blog post");
+                                }
+                              }}
                             >
-                              <Pencil size={13} /> Open Post
+                              <Pencil size={13} /> Edit Post
                             </Button>
                           ) : null}
                           <Button
@@ -1542,7 +1667,7 @@ export default function PlatformBlogPage() {
             </div>
 
             {editing.qualityReview ? (
-              <div className="max-h-[380px] space-y-4 overflow-y-auto pr-1 text-xs">
+              <div className="space-y-4 text-xs">
                 {editing.qualityReview.summary ? (
                   <p className="rounded-lg border border-[var(--line)] bg-white p-3 leading-relaxed text-[var(--foreground)]">
                     {editing.qualityReview.summary}
@@ -1765,16 +1890,36 @@ export default function PlatformBlogPage() {
           </div>
 
           <div className="grid gap-3 md:grid-cols-2">
-            <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
-              Cover Image URL
+            <div className="space-y-1.5 text-xs font-medium text-[var(--muted)]">
+              <span>Cover Image (upload or paste URL)</span>
+              <input
+                type="file"
+                accept="image/*"
+                disabled={uploadingCover}
+                onChange={async (e) => {
+                  const file = e.target.files?.[0];
+                  if (!file) return;
+                  setUploadingCover(true);
+                  try {
+                    const { url } = await uploadBlogCoverImage(file);
+                    setForm((f) => ({ ...f, coverImageUrl: url }));
+                    setNotice("Cover image uploaded to Neon Object Storage.");
+                  } catch (err) {
+                    setError(err instanceof Error ? err.message : "Could not upload cover image");
+                  } finally {
+                    setUploadingCover(false);
+                  }
+                }}
+                className="block w-full text-xs text-[var(--muted)] file:mr-2.5 file:rounded-lg file:border file:border-[var(--line)] file:bg-white file:px-2.5 file:py-1 file:text-xs file:font-medium file:text-[var(--foreground)]"
+              />
               <input
                 type="url"
                 value={form.coverImageUrl ?? ""}
                 onChange={(e) => setForm((f) => ({ ...f, coverImageUrl: e.target.value }))}
-                placeholder="https://..."
+                placeholder={uploadingCover ? "Uploading image..." : "https://..."}
                 className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-sm text-[var(--foreground)]"
               />
-            </label>
+            </div>
             <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
               SEO Title
               <input
