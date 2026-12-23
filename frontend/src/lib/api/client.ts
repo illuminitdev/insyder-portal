@@ -41,8 +41,8 @@ async function request<T>(path: string, options: RequestInit): Promise<T> {
     ...(options.headers as Record<string, string> ?? {}),
   };
 
-  // Only send content-type: application/json if there is an actual payload body
-  if (hasBody && !headers["content-type"]) {
+  // Only send content-type: application/json if there is an actual non-FormData payload body
+  if (hasBody && !(body instanceof FormData) && !headers["content-type"]) {
     headers["content-type"] = "application/json";
   }
 
