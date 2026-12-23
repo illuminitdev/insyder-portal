@@ -58,6 +58,24 @@ function buildCoverObjectKey(id: string, fileName: string): string {
   return `covers/${id}/${nanoid(8)}-${safe}`;
 }
 
+function buildCoverPath(id: string, coverKey: string): string {
+  return `/v1/public/resources/cover/${encodeURIComponent(id)}?k=${encodeURIComponent(coverKey)}`;
+}
+
+export function resolveCoverImageUrl(raw: string | null | undefined, baseUrl?: string): string | null {
+  if (!raw?.trim()) return null;
+  const trimmed = raw.trim();
+  const base = (baseUrl || apiPublicUrl()).replace(/\/+$/, "");
+  const localMatch = trimmed.match(/^https?:\/\/(?:localhost|127\.0\.0\.1):\d+(\/v1\/public\/resources\/cover\/.+)$/i);
+  if (localMatch) {
+    return `${base}${localMatch[1]}`;
+  }
+  if (trimmed.startsWith("/v1/")) {
+    return `${base}${trimmed}`;
+  }
+  return trimmed;
+}
+
 function buildPublicDownloadUrl(token: string): string {
   return `${apiPublicUrl()}/v1/public/resources/download/${encodeURIComponent(token)}`;
 }
@@ -93,6 +111,7 @@ export async function listAdminResources(filter: {
   const countMap = new Map(submissionCounts.map((r) => [r.resourceId, r.count]));
   return rows.map((r) => ({
     ...r,
+    coverImageUrl: resolveCoverImageUrl(r.coverImageUrl),
     submissionCount: countMap.get(r.id) ?? 0,
   }));
 }
@@ -144,7 +163,7 @@ export async function createAdminResource(input: {
       body: input.coverImage.buffer,
       contentType: input.coverImage.mimeType || "image/png",
     });
-    coverImageUrl = `${apiPublicUrl()}/v1/public/resources/cover/${encodeURIComponent(id)}?k=${encodeURIComponent(coverKey)}`;
+    coverImageUrl = buildCoverPath(id, coverKey);
   }
 
   const now = new Date();
@@ -173,7 +192,11 @@ export async function createAdminResource(input: {
     })
     .returning();
 
-  return { ...created!, submissionCount: 0 };
+  return {
+    ...created!,
+    coverImageUrl: resolveCoverImageUrl(created!.coverImageUrl),
+    submissionCount: 0,
+  };
 }
 
 export async function updateAdminResource(
@@ -245,7 +268,7 @@ export async function updateAdminResource(
       body: input.coverImage.buffer,
       contentType: input.coverImage.mimeType || "image/png",
     });
-    nextCoverImageUrl = `${apiPublicUrl()}/v1/public/resources/cover/${encodeURIComponent(id)}?k=${encodeURIComponent(coverKey)}`;
+    nextCoverImageUrl = buildCoverPath(id, coverKey);
   }
 
   const now = new Date();
@@ -275,7 +298,10 @@ export async function updateAdminResource(
     .where(eq(freeResources.id, id))
     .returning();
 
-  return updated!;
+  return {
+    ...updated!,
+    coverImageUrl: resolveCoverImageUrl(updated!.coverImageUrl),
+  };
 }
 
 export async function deleteAdminResource(id: string) {
@@ -438,6 +464,7 @@ export async function listPublicResources(input: {
   category?: string;
   page: number;
   limit: number;
+  baseUrl?: string;
 }) {
   const db = getDb();
   const conditions = [eq(freeResources.status, "published")];
@@ -472,14 +499,17 @@ export async function listPublicResources(input: {
     .where(and(...conditions));
 
   return {
-    items: rows,
+    items: rows.map((r) => ({
+      ...r,
+      coverImageUrl: resolveCoverImageUrl(r.coverImageUrl, input.baseUrl),
+    })),
     total: countRow?.total ?? 0,
     page: input.page,
     limit: input.limit,
   };
 }
 
-export async function getPublicResourceBySlug(slug: string) {
+export async function getPublicResourceBySlug(slug: string, baseUrl?: string) {
   const db = getDb();
   const [row] = await db
     .select({
@@ -501,7 +531,10 @@ export async function getPublicResourceBySlug(slug: string) {
     .limit(1);
 
   if (!row) throw notFound("Resource not found");
-  return row;
+  return {
+    ...row,
+    coverImageUrl: resolveCoverImageUrl(row.coverImageUrl, baseUrl),
+  };
 }
 
 export async function submitResourceRequest(
