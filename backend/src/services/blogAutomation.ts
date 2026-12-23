@@ -71,9 +71,10 @@ export async function listBlogAutomationLogs(limit = 50) {
 /**
  * Daily blog automation run (triggered by Vercel Cron or manually in Platform HQ):
  * 1. Check daily published count against configured dailyLimit.
- * 2. Publish due scheduled posts first (oldest first).
- * 3. Fill remaining daily slots from pending `blog_topics` (discovering new topics via Exa if needed)
- *    and generating AI articles with Exa Answer.
+ * 2. Publish due scheduled posts (oldest first) up to dailyLimit.
+ * 3. On scheduled cron runs, ONLY publish scheduled posts (never auto-discover or auto-generate
+ *    from unapproved topics). Manual runs (`trigger === "manual"`) may still fill a slot from
+ *    pending/approved topics if requested.
  */
 export async function runBlogAutomation(opts: {
   forceOne?: boolean;
@@ -153,7 +154,25 @@ export async function runBlogAutomation(opts: {
     return { publishedScheduled, generated: 0, topicsUsed: [] };
   }
 
-  // Generate original AI articles from pending topics (1 on manual, or up to remaining dailyLimit on cron)
+  if (trigger === "cron") {
+    await recordRunLog({
+      trigger,
+      feedsChecked: [],
+      fetchedCount: 0,
+      duplicatesSkipped: 0,
+      scheduledPublished: publishedScheduled,
+      status: publishedScheduled > 0 ? "success" : "skipped",
+      note: publishedScheduled > 0 ? "published_scheduled_only" : "no_scheduled_posts_due",
+    });
+    return {
+      publishedScheduled,
+      generated: 0,
+      topicsUsed: [],
+      ...(publishedScheduled === 0 ? { skippedReason: "no_scheduled_posts_due" } : {}),
+    };
+  }
+
+  // Manual trigger: generate original AI articles from approved/pending topics
   const slots = opts.forceOne ? 1 : Math.max(1, dailyLimit - publishedToday);
   const res = await generateFromPendingTopics(slots);
 
@@ -164,12 +183,13 @@ export async function runBlogAutomation(opts: {
     duplicatesSkipped: 0,
     scheduledPublished: publishedScheduled,
     status: res.generated > 0 || publishedScheduled > 0 ? "success" : "skipped",
-    note: res.generated === 0 && publishedScheduled === 0 ? "no_topics_generated" : undefined,
+    note: res.generated === 0 && publishedScheduled === 0 ? "no_approved_topics" : undefined,
   });
 
   return {
     publishedScheduled,
     generated: res.generated,
     topicsUsed: res.topicsUsed,
+    ...(res.generated === 0 && publishedScheduled === 0 ? { skippedReason: "no_approved_topics" } : {}),
   };
 }
