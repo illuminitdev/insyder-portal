@@ -1,6 +1,10 @@
 import type { FastifyInstance } from "fastify";
+import { nanoid } from "nanoid";
 import { z } from "zod";
+import { apiPublicUrl } from "../../config/env.js";
 import { blogPostSources, blogPostStatuses, blogTopicStatuses } from "../../db/schema/index.js";
+import { isStorageConfigured, uploadResourceObject } from "../../services/storage.js";
+import { validationError } from "../../utils/errors.js";
 import { authenticateRequired, requirePlatformAdmin } from "../../middleware/authenticate.js";
 import {
   createAdminBlogPost,
@@ -62,6 +66,26 @@ export async function adminBlogRoutes(app: FastifyInstance) {
       })
       .parse(req.query);
     return listAdminBlogPosts(q);
+  });
+
+  app.post("/v1/admin/blog/cover-image", adminOnly, async (req) => {
+    if (!isStorageConfigured()) {
+      throw validationError("Object storage is not configured on the server");
+    }
+    const part = await req.file();
+    if (!part) throw validationError("An image file is required");
+    const buffer = await part.toBuffer();
+    if (!buffer.length) throw validationError("Uploaded image is empty");
+    const safeName = (part.filename || "cover.png").replace(/[^a-zA-Z0-9._-]+/g, "_").slice(0, 100);
+    const key = `blog-covers/${nanoid(10)}-${safeName}`;
+    await uploadResourceObject({
+      key,
+      body: buffer,
+      contentType: part.mimetype || "image/png",
+    });
+    return {
+      url: `${apiPublicUrl()}/v1/public/blog/cover?k=${encodeURIComponent(key)}`,
+    };
   });
 
   app.post("/v1/admin/blog", adminOnly, async (req, reply) => {

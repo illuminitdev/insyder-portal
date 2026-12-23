@@ -177,6 +177,15 @@ export async function updateAdminBlogPost(id: string, body: Partial<AdminBlogPos
   });
 }
 
+export async function uploadBlogCoverImage(file: File) {
+  const fd = new FormData();
+  fd.set("file", file);
+  return api<{ url: string }>("/v1/admin/blog/cover-image", {
+    method: "POST",
+    body: fd,
+  });
+}
+
 export async function deleteAdminBlogPost(id: string) {
   return api<{ deleted: boolean }>(`/v1/admin/blog/${encodeURIComponent(id)}`, {
     method: "DELETE",
