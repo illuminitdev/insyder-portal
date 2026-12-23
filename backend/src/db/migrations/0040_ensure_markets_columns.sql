@@ -1,0 +1,21 @@
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "offer_id" text;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "website" text;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "offer_text" text DEFAULT '' NOT NULL;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "reviewed_criteria_json" jsonb DEFAULT '{}'::jsonb NOT NULL;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "filters_json" jsonb DEFAULT '{}'::jsonb NOT NULL;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "annual_contract_min" integer;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "annual_contract_max" integer;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "currency" text DEFAULT 'GBP' NOT NULL;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "version" integer DEFAULT 1 NOT NULL;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "owner_id" text DEFAULT '' NOT NULL;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "refresh_schedule" text DEFAULT 'manual' NOT NULL;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "unit_cap" integer DEFAULT 10 NOT NULL;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "last_job_id" text;
+ALTER TABLE "markets" ADD COLUMN IF NOT EXISTS "last_snapshot_at" timestamp with time zone;
+
+ALTER TABLE "market_accounts" ADD COLUMN IF NOT EXISTS "fit_industry" boolean DEFAULT false NOT NULL;
+ALTER TABLE "market_accounts" ADD COLUMN IF NOT EXISTS "fit_size" boolean DEFAULT false NOT NULL;
+ALTER TABLE "market_accounts" ADD COLUMN IF NOT EXISTS "fit_reasons_json" jsonb DEFAULT '[]'::jsonb NOT NULL;
+ALTER TABLE "market_accounts" ADD COLUMN IF NOT EXISTS "incumbent_name" text;
+ALTER TABLE "market_accounts" ADD COLUMN IF NOT EXISTS "is_ambiguous_subsidiary" boolean DEFAULT false NOT NULL;
+ALTER TABLE "market_accounts" ADD COLUMN IF NOT EXISTS "status" text DEFAULT 'eligible' NOT NULL;

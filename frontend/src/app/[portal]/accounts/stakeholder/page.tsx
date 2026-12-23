@@ -17,7 +17,7 @@ import {
   Mic,
   RefreshCw,
   ShieldAlert,
-  Sparkles,
+  FileText,
   type LucideIcon,
 } from "lucide-react";
 import { PortalLink as Link } from "@/components/layout/PortalLink";
@@ -424,7 +424,7 @@ function MeetingForm({
       >
         <div className="flex items-start gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--brand-tint)] text-[var(--brand-text)]">
-            <Sparkles size={20} strokeWidth={1.75} aria-hidden />
+            <FileText size={20} strokeWidth={1.75} aria-hidden />
           </span>
           <div>
             <h2 className="text-[17px] font-semibold">Tell us about the meeting</h2>

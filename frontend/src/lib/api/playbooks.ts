@@ -34,6 +34,8 @@ export type PlaybookRules = {
   eventWindowDays: number | null;
   /** Exact phrase every search result must contain (up to 5 words); empty = none */
   requiredPhrase?: string;
+  primaryEventType?: string;
+  supportingEventTypes?: string[];
   archived?: boolean;
 };
 

@@ -1,0 +1,147 @@
+import { api } from "./client";
+
+export type PredictiveStage = "open" | "accepted" | "dismissed" | "stale" | "research_requested";
+export type PredictiveScoreBand = "high" | "standard" | "low";
+
+export type PredictiveOpportunity = {
+  id: string;
+  accountId: string;
+  accountName: string;
+  accountDomain: string | null;
+  accountCountry: string | null;
+  offerId: string;
+  playbookId: string;
+  stage: PredictiveStage;
+  score: number;
+  scoreBand: PredictiveScoreBand;
+  factorBreakdown: {
+    fit: number;
+    evidence: number;
+    recency: number;
+    source: number;
+  };
+  ruleVersion: string;
+  asOfTime: string;
+  latestEventAt: string;
+  rationale: string;
+  unknowns: string[];
+  contraryEvidence: string[];
+  nextStep: string | null;
+  ownerId: string | null;
+  estimate: {
+    amount: number;
+    currency: string;
+    basis: string;
+    label: string;
+    buyingWindow: string | null;
+  } | null;
+  evidenceSummaries: Array<{
+    evidenceId: string;
+    eventType: string;
+    eventDate: string | null;
+    status: string;
+    stale: number;
+    title: string | null;
+    publisher: string | null;
+    url: string;
+    sourceKind: string;
+    originKey: string;
+    excerpt: string | null;
+  }>;
+  version: number;
+};
+
+export async function listPredictiveOpportunities(
+  workspaceId: string,
+  params?: {
+    stage?: PredictiveStage;
+    scoreBand?: PredictiveScoreBand;
+    playbookId?: string;
+    ownerId?: string;
+  },
+) {
+  const qs = new URLSearchParams({ workspaceId });
+  if (params?.stage) qs.set("stage", params.stage);
+  if (params?.scoreBand) qs.set("scoreBand", params.scoreBand);
+  if (params?.playbookId) qs.set("playbookId", params.playbookId);
+  if (params?.ownerId) qs.set("ownerId", params.ownerId);
+  return api<{ opportunities: PredictiveOpportunity[] }>(`/v1/opportunities?${qs.toString()}`);
+}
+
+export async function detectPredictiveOpportunities(
+  workspaceId: string,
+  idempotencyKey: string,
+  playbook?: {
+    offerId?: string;
+    playbookId?: string;
+    primaryEventType?: string;
+    supportingEventTypes?: string[];
+    targetIndustries?: string[];
+    targetSizeBands?: string[];
+  },
+) {
+  return api<{ jobId: string; createdCount: number; updatedCount: number; staledCount: number }>(
+    "/v1/opportunities/detect",
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({ workspaceId, playbook }),
+    },
+  );
+}
+
+export async function reviewPredictiveOpportunity(
+  workspaceId: string,
+  opportunityId: string,
+  body: {
+    decision: "accept" | "request_research" | "dismiss";
+    reason?: string;
+    ownerId?: string;
+    version: number;
+  },
+  idempotencyKey: string,
+) {
+  return api<PredictiveOpportunity>(
+    `/v1/opportunities/${encodeURIComponent(opportunityId)}/reviews`,
+    {
+      method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
+      body: JSON.stringify({ workspaceId, ...body }),
+    },
+  );
+}
+
+export async function logPredictiveActivity(
+  workspaceId: string,
+  opportunityId: string,
+  body: { kind: "meeting" | "buyer_confirmation" | "won" | "lost"; note?: string },
+) {
+  return api<{ id: string }>(
+    `/v1/opportunities/${encodeURIComponent(opportunityId)}/activities`,
+    {
+      method: "POST",
+      body: JSON.stringify({ workspaceId, ...body }),
+    },
+  );
+}
+
+export async function updatePredictiveEstimate(
+  workspaceId: string,
+  opportunityId: string,
+  body: {
+    version: number;
+    estimateAmount: number | null;
+    estimateCurrency?: string;
+    estimateBasis?: string | null;
+    estimateLabel?: "estimate" | "confirmed" | null;
+    buyingWindow?: string | null;
+  },
+) {
+  return api<PredictiveOpportunity>(
+    `/v1/opportunities/${encodeURIComponent(opportunityId)}/estimate`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ workspaceId, ...body }),
+    },
+  );
+}

@@ -62,6 +62,8 @@ export const playbookRulesSchema = z.object({
       message: `Use at most ${REQUIRED_PHRASE_MAX_WORDS} words`,
     })
     .optional(),
+  primaryEventType: z.string().trim().max(80).optional(),
+  supportingEventTypes: z.array(z.string().trim().max(80)).max(20).optional(),
 });
 export type PlaybookRules = z.infer<typeof playbookRulesSchema> & { archived?: boolean };
 

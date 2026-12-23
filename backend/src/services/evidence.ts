@@ -54,6 +54,34 @@ export function evidenceFreshness(
   return eventAge > eventWindowDays ? "stale" : "fresh";
 }
 
+export function classifyEventType(title?: string | null, excerpt?: string | null, kind?: string | null): string {
+  const text = `${title ?? ""} ${excerpt ?? ""} ${kind ?? ""}`.toLowerCase();
+  if (/data center|datacenter|facility|campus|plant|warehouse|substation|new site|site expansion/.test(text)) {
+    return "new_facility";
+  }
+  if (/hiring|recruit|network engineer|deployment|job|headcount|talent|vacancy|role/.test(text)) {
+    return "network_recruitment";
+  }
+  if (/rfp|tender|procurement|award|contract/.test(text)) {
+    return "procurement";
+  }
+  if (/upgrade|refresh|migration|cloud|sd-wan|network|infra|expansion|expand/.test(text)) {
+    return "expansion";
+  }
+  return kind?.trim() || "general_signal";
+}
+
+export function classifySourceKind(url: string, accountDomain?: string | null): string {
+  const lowerUrl = url.toLowerCase();
+  if (accountDomain && lowerUrl.includes(accountDomain.toLowerCase())) {
+    return "buyer_published";
+  }
+  if (/gov\.uk|europa\.eu|contractsfinder|ted\.europa|sam\.gov|tender|procurement/.test(lowerUrl)) {
+    return "procurement_notice";
+  }
+  return "third_party";
+}
+
 export async function persistNormalizedEvidence(input: {
   tenantId: string;
   workspaceId: string;
@@ -86,6 +114,9 @@ export async function persistNormalizedEvidence(input: {
     const cfp = contentFingerprint(item.excerpt);
     const efp = eventFingerprint(item.title, item.eventDate);
 
+    const evType = classifyEventType(item.title, item.excerpt, item.signalKind);
+    const srcKind = classifySourceKind(canonicalUrl);
+
     // Source rows are shared per workspace by canonical URL
     await db
       .insert(sources)
@@ -97,6 +128,8 @@ export async function persistNormalizedEvidence(input: {
         publisher: item.publisher,
         title: item.title,
         contentFingerprint: cfp,
+        originId: cfp ?? efp ?? null,
+        sourceKind: srcKind,
         country: item.country ?? null,
       })
       .onConflictDoNothing();
@@ -136,6 +169,8 @@ export async function persistNormalizedEvidence(input: {
       matchRationale: item.matchRationale,
       extractionVersion: EXTRACTION_VERSION,
       providerRequestRef: item.providerRequestRef,
+      eventType: evType,
+      status: "active",
       eventFingerprint: efp,
     });
     existingForAccount.push({ id: evidenceId, sourceId: source.id, eventFingerprint: efp, contentFp: cfp });

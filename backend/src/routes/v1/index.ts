@@ -30,6 +30,11 @@ import { emailRoutes } from "./emails.js";
 import { supportRoutes } from "./support.js";
 import { publicBlogRoutes } from "./publicBlog.js";
 import { adminBlogRoutes } from "./adminBlog.js";
+import { publicResourceRoutes } from "./publicResources.js";
+import { adminResourceRoutes } from "./adminResources.js";
+import { jobRoutes } from "./jobs.js";
+import { marketRoutes } from "./markets.js";
+import { predictiveOpportunityRoutes } from "./predictiveOpportunities.js";
 
 export async function v1Routes(app: FastifyInstance) {
   await authRoutes(app);
@@ -63,4 +68,9 @@ export async function v1Routes(app: FastifyInstance) {
   await supportRoutes(app);
   await publicBlogRoutes(app);
   await adminBlogRoutes(app);
+  await publicResourceRoutes(app);
+  await adminResourceRoutes(app);
+  await jobRoutes(app);
+  await marketRoutes(app);
+  await predictiveOpportunityRoutes(app);
 }

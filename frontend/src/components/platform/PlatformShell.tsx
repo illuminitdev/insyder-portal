@@ -8,6 +8,7 @@ import {
   CalendarCheck,
   ChevronRight,
   FileText,
+  FolderDown,
   Inbox,
   Shapes,
   LayoutDashboard,
@@ -24,6 +25,7 @@ import {
 import { logout, me, type User } from "@/lib/auth/session";
 import { ApiError } from "@/lib/api/client";
 import { ACCESS_REQUESTS_CHANGED, DEMO_REQUESTS_CHANGED, listAccessRequests, listDemoRequests } from "@/lib/api/platform";
+import { listAllResourceSubmissions, RESOURCE_LEADS_CHANGED } from "@/lib/api/resources";
 import { LoadingState } from "@/components/common/LoadingState";
 import { AccountMenu, getNavIconAnimation } from "@/components/layout/AppShell";
 import { InsyderMark } from "@/components/common/InsyderLogo";
@@ -41,6 +43,7 @@ const NAV: Array<{ key: string; href: string; label: string; Icon: LucideIcon; e
   { key: "access-requests", href: "/platform/access-requests", label: "Access requests", Icon: UserPlus },
   { key: "demo-requests", href: "/platform/demo-requests", label: "Demo requests", Icon: CalendarCheck },
   { key: "blog", href: "/platform/blog", label: "Blog", Icon: FileText },
+  { key: "resources", href: "/platform/resources", label: "Guides & Signals", Icon: FolderDown },
   { key: "inbox", href: "/platform/inbox", label: "Inbox", Icon: Inbox },
   { key: "settings", href: "/platform/settings", label: "Settings", Icon: Settings },
 ];
@@ -58,6 +61,8 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
   const [pendingRequests, setPendingRequests] = useState(0);
   // New "Book a demo" submissions, shown as a count on the "Demo requests" nav item
   const [newDemoRequests, setNewDemoRequests] = useState(0);
+  // New guide & signal lead submissions, shown as a count on "Guides & Signals"
+  const [newResourceLeads, setNewResourceLeads] = useState(0);
   // Unread messages from tenant admins, shown as a count on the "Inbox" nav item
   const unreadInbox = useUnreadSupport(user ? platformSupport : null);
 
@@ -68,6 +73,9 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
     void listDemoRequests("new")
       .then((r) => setNewDemoRequests(r.counts.new))
       .catch(() => undefined);
+    void listAllResourceSubmissions({ status: "new" })
+      .then((r) => setNewResourceLeads(r.counts.new))
+      .catch(() => undefined);
   };
 
   useEffect(() => {
@@ -75,9 +83,11 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
     refreshPending();
     window.addEventListener(ACCESS_REQUESTS_CHANGED, refreshPending);
     window.addEventListener(DEMO_REQUESTS_CHANGED, refreshPending);
+    window.addEventListener(RESOURCE_LEADS_CHANGED, refreshPending);
     return () => {
       window.removeEventListener(ACCESS_REQUESTS_CHANGED, refreshPending);
       window.removeEventListener(DEMO_REQUESTS_CHANGED, refreshPending);
+      window.removeEventListener(RESOURCE_LEADS_CHANGED, refreshPending);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
@@ -216,9 +226,11 @@ export function PlatformShell({ children }: { children: React.ReactNode }) {
                       ? { n: pendingRequests, label: "pending" }
                       : item.href === "/platform/demo-requests"
                         ? { n: newDemoRequests, label: "new" }
-                        : item.href === "/platform/inbox"
-                          ? { n: unreadInbox, label: "unread" }
-                          : null;
+                        : item.href === "/platform/resources"
+                          ? { n: newResourceLeads, label: "new leads" }
+                          : item.href === "/platform/inbox"
+                            ? { n: unreadInbox, label: "unread" }
+                            : null;
                   return badge && badge.n > 0 ? (
                     <span
                       className="ml-auto rounded-full bg-[var(--brand-active)] px-2 py-0.5 text-[11px] font-semibold tabular-nums text-white"

@@ -274,6 +274,55 @@
       "when": 1796100000000,
       "tag": "0038_expand_blog_topic_status_check",
       "breakpoints": true
+    },
+    {
+      "idx": 39,
+      "version": "7",
+      "when": 1796200000000,
+      "tag": "0039_add_markets_and_shared_contracts",
+      "breakpoints": true
+    },
+    {
+      "idx": 40,
+      "version": "7",
+      "when": 1796300000000,
+      "tag": "0040_ensure_markets_columns",
+      "breakpoints": true
+    },
+    {
+      "idx": 41,
+      "version": "7",
+      "when": 1796400000000,
+      "tag": "0041_fix_markets_owner_user_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 42,
+      "version": "7",
+      "when": 1796500000000,
+      "tag": "0042_fix_market_accounts_added_by",
+      "breakpoints": true
+    },
+    {
+      "idx": 43,
+      "version": "7",
+      "when": 1796600000000,
+      "tag": "0043_add_predictive_opportunities",
+      "breakpoints": true
+    },
+    {
+      "idx": 44,
+      "version": "7",
+      "when": 1796700000000,
+      "tag": "0044_add_free_resources",
+      "breakpoints": true
+    },
+    {
+      "idx": 45,
+      "version": "7",
+      "when": 1796800000000,
+      "tag": "0045_add_resource_request_status",
+      "breakpoints": true
     }
   ]
 }
