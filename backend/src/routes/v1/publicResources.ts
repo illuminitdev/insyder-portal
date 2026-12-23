@@ -22,6 +22,16 @@ const requestBodySchema = z.object({
  * Public API for free guides & signals consumed by the marketing website
  * (server-to-server via DEMO_INTAKE_KEY) plus token-based direct download.
  */
+function requestApiBase(req: { protocol: string; headers: Record<string, unknown> }): string | undefined {
+  const host = typeof req.headers.host === "string" ? req.headers.host.trim() : "";
+  if (!host) return undefined;
+  const proto =
+    typeof req.headers["x-forwarded-proto"] === "string"
+      ? req.headers["x-forwarded-proto"].split(",")[0]!.trim()
+      : req.protocol || "http";
+  return `${proto}://${host}`;
+}
+
 export async function publicResourceRoutes(app: FastifyInstance) {
   app.get("/v1/public/resources", async (req) => {
     assertIntakeKey(req);
@@ -33,7 +43,7 @@ export async function publicResourceRoutes(app: FastifyInstance) {
         limit: z.coerce.number().int().min(1).max(50).default(24),
       })
       .parse(req.query);
-    return listPublicResources(q);
+    return listPublicResources({ ...q, baseUrl: requestApiBase(req) });
   });
 
   // Register /download/:token and /cover/:id before /:slug
@@ -79,7 +89,7 @@ export async function publicResourceRoutes(app: FastifyInstance) {
   app.get("/v1/public/resources/:slug", async (req) => {
     assertIntakeKey(req);
     const { slug } = z.object({ slug: z.string().trim().min(1).max(200) }).parse(req.params);
-    return getPublicResourceBySlug(slug);
+    return getPublicResourceBySlug(slug, requestApiBase(req));
   });
 
   app.post("/v1/public/resources/:slug/request", async (req, reply) => {
