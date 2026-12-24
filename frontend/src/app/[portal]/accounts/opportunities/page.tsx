@@ -6,7 +6,9 @@ import {
   Check,
   ExternalLink,
   RefreshCw,
+  RotateCcw,
   Search,
+  Trash2,
   X,
 } from "lucide-react";
 import { ErrorState } from "@/components/common/ErrorState";
@@ -23,6 +25,7 @@ import { listMemberships, type MembershipRow } from "@/lib/api/memberships";
 import { listMarkets, getMarketAccounts, type MarketSummary } from "@/lib/api/markets";
 import { listPlaybooks, type PlaybookView } from "@/lib/api/playbooks";
 import {
+  deletePredictiveOpportunity,
   detectPredictiveOpportunities,
   listPredictiveOpportunities,
   logPredictiveActivity,
@@ -98,6 +101,12 @@ export default function PredictiveOpportunitiesPage() {
     void loadOpportunities();
   }, [loadOpportunities]);
 
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   async function handleDetect() {
     if (!workspaceId) return;
     setDetecting(true);
@@ -141,7 +150,7 @@ export default function PredictiveOpportunitiesPage() {
 
   async function handleReview(
     opp: PredictiveOpportunity,
-    decision: "accept" | "request_research" | "dismiss",
+    decision: "accept" | "request_research" | "dismiss" | "reopen",
   ) {
     if (!workspaceId) return;
     let reason: string | undefined;
@@ -195,6 +204,18 @@ export default function PredictiveOpportunitiesPage() {
       setNotice(`Logged ${kind} activity for ${opp.accountName}.`);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not log activity");
+    }
+  }
+
+  async function handleDelete(opp: PredictiveOpportunity) {
+    if (!workspaceId) return;
+    if (!window.confirm(`Delete opportunity for "${opp.accountName}"?`)) return;
+    try {
+      await deletePredictiveOpportunity(workspaceId, opp.id);
+      await loadOpportunities();
+      setNotice(`Deleted opportunity for ${opp.accountName}.`);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not delete opportunity");
     }
   }
 
@@ -254,8 +275,36 @@ export default function PredictiveOpportunitiesPage() {
           ) : null}
 
           {/* Filters */}
-          <Card className="p-3">
-            <div className="flex flex-wrap items-center gap-2.5 text-xs">
+          <Card className="space-y-3 p-3.5 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 border-b border-[var(--line)] pb-3">
+              {(
+                [
+                  { key: "all", label: "All stages" },
+                  { key: "open", label: "Open" },
+                  { key: "accepted", label: "Accepted" },
+                  { key: "research_requested", label: "Research Requested" },
+                  { key: "stale", label: "Stale" },
+                  { key: "dismissed", label: "Dismissed" },
+                ] as const
+              ).map((t) => {
+                const active = stageFilter === t.key;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    onClick={() => setStageFilter(t.key)}
+                    className={`rounded-lg px-3 py-1.5 text-xs font-medium transition ${
+                      active
+                        ? "bg-[var(--navy)] text-white"
+                        : "border border-[var(--line)] bg-white text-[var(--muted)] hover:text-[var(--foreground)]"
+                    }`}
+                  >
+                    {t.label}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="flex flex-wrap items-center gap-2.5">
               <select
                 value={bandFilter}
                 onChange={(e) => setBandFilter(e.target.value as PredictiveScoreBand | "all")}
@@ -265,18 +314,6 @@ export default function PredictiveOpportunitiesPage() {
                 <option value="high">High (75–100)</option>
                 <option value="standard">Standard (50–74)</option>
                 <option value="low">Low (0–49)</option>
-              </select>
-              <select
-                value={stageFilter}
-                onChange={(e) => setStageFilter(e.target.value as PredictiveStage | "all")}
-                className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5"
-              >
-                <option value="all">All stages</option>
-                <option value="open">Open</option>
-                <option value="accepted">Accepted</option>
-                <option value="research_requested">Research Requested</option>
-                <option value="stale">Stale</option>
-                <option value="dismissed">Dismissed</option>
               </select>
               <span className="ml-auto text-[var(--muted)]">
                 Score represents priority (Fit 30 + Evidence 30 + Recency 25 + Source 15), not purchase probability.
@@ -295,212 +332,119 @@ export default function PredictiveOpportunitiesPage() {
               </div>
             </Card>
           ) : (
-            <div className="space-y-3">
+            <div className="space-y-4">
               {opps.map((opp) => {
                 const band = BAND_BADGE[opp.scoreBand];
                 const st = STAGE_BADGE[opp.stage];
+                const playbookName =
+                  playbooks.find((p) => p.templateKey === opp.playbookId)?.name ??
+                  opp.playbookId.replace(/^custom_/, "").replace(/_/g, " ");
                 const hasStale =
                   opp.stage === "stale" ||
                   opp.evidenceSummaries.some((e) => e.status !== "active" || e.stale !== 0);
                 return (
-                  <Card key={opp.id} className="p-4">
-                    <div className="flex flex-wrap items-start justify-between gap-4">
-                      <div className="min-w-0 flex-1 space-y-2.5">
+                  <Card key={opp.id} className="space-y-4 p-5">
+                    {/* Card Header */}
+                    <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[var(--line)] pb-3.5">
+                      <div className="min-w-0 flex-1 space-y-1.5">
                         <div className="flex flex-wrap items-center gap-2">
                           <Badge tone={band.tone}>
                             Score {opp.score}/100 · {band.label}
                           </Badge>
                           <Badge tone={st.tone}>{st.label}</Badge>
                           <span className="text-xs text-[var(--muted)]">
-                            Playbook: {opp.playbookId} · Latest event {formatDate(opp.latestEventAt)}
+                            {playbookName} · Latest event {formatDate(opp.latestEventAt)}
                           </span>
                         </div>
-
                         <div>
                           <Link
                             href={`/accounts/detail?id=${encodeURIComponent(opp.accountId)}`}
-                            className="text-base font-semibold text-[var(--foreground)] hover:underline"
+                            className="text-lg font-semibold text-[var(--foreground)] hover:underline"
                           >
                             {opp.accountName}
                           </Link>
                           <p className="mt-0.5 text-sm text-[var(--muted)]">{opp.rationale}</p>
                         </div>
-
-                        {/* 4-Factor Breakdown */}
-                        <div className="grid gap-2 rounded-lg border border-[var(--line)] bg-[var(--chip-bg)]/35 p-2.5 text-xs sm:grid-cols-4">
-                          <div>
-                            <strong className="text-[var(--foreground)]">Fit:</strong> {opp.factorBreakdown.fit}/30
-                          </div>
-                          <div>
-                            <strong className="text-[var(--foreground)]">Evidence:</strong>{" "}
-                            {opp.factorBreakdown.evidence}/30
-                          </div>
-                          <div>
-                            <strong className="text-[var(--foreground)]">Recency:</strong>{" "}
-                            {opp.factorBreakdown.recency}/25
-                          </div>
-                          <div>
-                            <strong className="text-[var(--foreground)]">Source:</strong>{" "}
-                            {opp.factorBreakdown.source}/15
-                          </div>
-                        </div>
-
-                        {/* Evidence Sources */}
-                        <div className="space-y-1 text-xs">
-                          <p className="font-semibold text-[var(--foreground)]">Qualifying Sources</p>
-                          {opp.evidenceSummaries.map((ev) => (
-                            <div key={ev.evidenceId} className="flex flex-wrap items-center gap-2 text-[var(--muted)]">
-                              <span className="rounded bg-[var(--chip-bg)] px-1.5 py-0.5 text-[11px] font-medium text-[var(--foreground)]">
-                                {ev.eventType}
-                              </span>
-                              <a
-                                href={ev.url}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="inline-flex items-center gap-1 font-medium text-[var(--brand-active)] hover:underline"
-                              >
-                                {ev.title || ev.publisher || ev.url} <ExternalLink size={11} />
-                              </a>
-                              {ev.eventDate ? <span>({ev.eventDate.slice(0, 10)})</span> : null}
-                              <span className="text-[11px]">[{ev.sourceKind}]</span>
-                            </div>
-                          ))}
-                        </div>
-
-                        {opp.unknowns.length > 0 || opp.contraryEvidence.length > 0 ? (
-                          <div className="flex flex-wrap gap-4 text-xs text-[var(--muted)]">
-                            {opp.unknowns.length > 0 ? (
-                              <span>
-                                <strong className="text-[var(--foreground)]">Unknowns:</strong>{" "}
-                                {opp.unknowns.join("; ")}
-                              </span>
-                            ) : null}
-                            {opp.contraryEvidence.length > 0 ? (
-                              <span className="inline-flex items-center gap-1 text-amber-800">
-                                <AlertTriangle size={12} /> Contrary: {opp.contraryEvidence.join("; ")}
-                              </span>
-                            ) : null}
-                          </div>
-                        ) : null}
-
-                        {opp.estimate ? (
-                          <p className="text-xs text-[var(--muted)]">
-                            <strong className="text-[var(--foreground)]">
-                              {opp.estimate.label === "confirmed" ? "Confirmed" : "Estimate"}:
-                            </strong>{" "}
-                            {opp.estimate.currency} {opp.estimate.amount.toLocaleString()} ({opp.estimate.basis})
-                            {opp.estimate.buyingWindow ? ` · Window: ${opp.estimate.buyingWindow}` : ""}
-                          </p>
-                        ) : null}
-
-                        {editingEstimateId === opp.id ? (
-                          <div className="mt-2 grid gap-2 rounded-lg border border-[var(--line)] bg-[var(--chip-bg)]/30 p-2.5 text-xs sm:grid-cols-5">
-                            <input
-                              type="number"
-                              value={estAmount}
-                              onChange={(e) => setEstAmount(e.target.value)}
-                              placeholder="Amount"
-                              className="h-8 rounded border border-[var(--line)] bg-white px-2"
-                            />
-                            <input
-                              type="text"
-                              value={estCurrency}
-                              onChange={(e) => setEstCurrency(e.target.value)}
-                              placeholder="GBP"
-                              className="h-8 rounded border border-[var(--line)] bg-white px-2"
-                            />
-                            <input
-                              type="text"
-                              value={estBasis}
-                              onChange={(e) => setEstBasis(e.target.value)}
-                              placeholder="Basis (required)"
-                              className="h-8 rounded border border-[var(--line)] bg-white px-2"
-                            />
-                            <select
-                              value={estLabel}
-                              onChange={(e) => setEstLabel(e.target.value as "estimate" | "confirmed")}
-                              className="h-8 rounded border border-[var(--line)] bg-white px-2"
-                            >
-                              <option value="estimate">Estimate</option>
-                              <option value="confirmed">Confirmed</option>
-                            </select>
-                            <div className="flex gap-1">
-                              <input
-                                type="text"
-                                value={estWindow}
-                                onChange={(e) => setEstWindow(e.target.value)}
-                                placeholder="Window (e.g. Q1)"
-                                className="h-8 min-w-0 flex-1 rounded border border-[var(--line)] bg-white px-2"
-                              />
-                              <Button
-                                variant="primary"
-                                className="px-2 py-1 text-xs"
-                                onClick={() => void handleSaveEstimate(opp)}
-                              >
-                                Save
-                              </Button>
-                            </div>
-                          </div>
-                        ) : null}
                       </div>
 
                       <div className="flex shrink-0 flex-col items-end gap-1.5">
                         {opp.stage !== "accepted" && opp.stage !== "dismissed" ? (
-                          <>
-                            <div className="flex flex-wrap items-center gap-1.5">
-                              {members.length > 0 ? (
-                                <select
-                                  value={selectedOwners[opp.id] ?? opp.ownerId ?? ""}
-                                  onChange={(e) =>
-                                    setSelectedOwners((prev) => ({ ...prev, [opp.id]: e.target.value }))
-                                  }
-                                  className="h-8 rounded-md border border-[var(--line)] bg-white px-2 text-xs"
-                                  aria-label="Assign seller"
-                                >
-                                  <option value="">Assign seller…</option>
-                                  {members.map((m) => (
-                                    <option key={m.userId} value={m.userId}>
-                                      {m.name || m.email}
-                                    </option>
-                                  ))}
-                                </select>
-                              ) : null}
-                              <Button
-                                variant="primary"
-                                className="px-2.5 py-1.5 text-xs"
-                                disabled={hasStale}
-                                onClick={() => void handleReview(opp, "accept")}
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            {members.length > 0 ? (
+                              <select
+                                value={selectedOwners[opp.id] ?? opp.ownerId ?? ""}
+                                onChange={(e) =>
+                                  setSelectedOwners((prev) => ({ ...prev, [opp.id]: e.target.value }))
+                                }
+                                className="h-8 rounded-md border border-[var(--line)] bg-white px-2 text-xs"
+                                aria-label="Assign seller"
                               >
-                                <Check size={13} /> Accept &amp; Assign
+                                <option value="">Assign seller…</option>
+                                {members.map((m) => (
+                                  <option key={m.userId} value={m.userId}>
+                                    {m.name || m.email}
+                                  </option>
+                                ))}
+                              </select>
+                            ) : null}
+                            <Button
+                              variant="primary"
+                              className="px-2.5 py-1.5 text-xs"
+                              disabled={hasStale}
+                              onClick={() => void handleReview(opp, "accept")}
+                            >
+                              <Check size={13} /> Accept &amp; Assign
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              className="px-2.5 py-1.5 text-xs"
+                              onClick={() => void handleReview(opp, "request_research")}
+                            >
+                              <Search size={13} /> Request Research
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              className="px-2.5 py-1.5 text-xs"
+                              onClick={() => void handleReview(opp, "dismiss")}
+                            >
+                              <X size={13} /> Dismiss
+                            </Button>
+                          </div>
+                        ) : opp.stage === "accepted" ? (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Link href={`/accounts/opportunities/plan?opportunityId=${encodeURIComponent(opp.id)}`}>
+                              <Button variant="primary" className="px-3 py-1.5 text-xs">
+                                30-Day Sales Plan
                               </Button>
-                              <Button
-                                variant="secondary"
-                                className="px-2.5 py-1.5 text-xs"
-                                onClick={() => void handleReview(opp, "request_research")}
-                              >
-                                <Search size={13} /> Request Research
-                              </Button>
-                              <Button
-                                variant="secondary"
-                                className="px-2.5 py-1.5 text-xs"
-                                onClick={() => void handleReview(opp, "dismiss")}
-                              >
-                                <X size={13} /> Dismiss
-                              </Button>
-                            </div>
-                          </>
-                        ) : (
-                          <div className="flex flex-wrap gap-1.5">
+                            </Link>
                             {(["meeting", "buyer_confirmation", "won", "lost"] as const).map((k) => (
                               <Button
                                 key={k}
                                 variant="secondary"
-                                className="px-2 py-1 text-[11px] capitalize"
+                                className="px-2.5 py-1.5 text-xs capitalize"
                                 onClick={() => void handleActivity(opp, k)}
                               >
                                 + {k.replace("_", " ")}
                               </Button>
                             ))}
+                          </div>
+                        ) : (
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Button
+                              variant="secondary"
+                              className="px-2.5 py-1.5 text-xs"
+                              onClick={() => void handleReview(opp, "reopen")}
+                            >
+                              <RotateCcw size={13} /> Reopen
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              className="px-2.5 py-1.5 text-xs text-red-600"
+                              onClick={() => void handleDelete(opp)}
+                              aria-label={`Delete ${opp.accountName}`}
+                            >
+                              <Trash2 size={13} /> Delete
+                            </Button>
                           </div>
                         )}
                         <button
@@ -523,6 +467,136 @@ export default function PredictiveOpportunitiesPage() {
                         </button>
                       </div>
                     </div>
+
+                    {/* 4-Factor Breakdown */}
+                    <div className="grid grid-cols-2 gap-2 text-xs sm:grid-cols-4">
+                      <div className="rounded-lg border border-[var(--line)] bg-[#fafaf8] px-3 py-2">
+                        <span className="text-[11px] text-[var(--muted)]">Fit</span>
+                        <div className="font-semibold text-[var(--foreground)]">{opp.factorBreakdown.fit} / 30</div>
+                      </div>
+                      <div className="rounded-lg border border-[var(--line)] bg-[#fafaf8] px-3 py-2">
+                        <span className="text-[11px] text-[var(--muted)]">Evidence</span>
+                        <div className="font-semibold text-[var(--foreground)]">
+                          {opp.factorBreakdown.evidence} / 30
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-[var(--line)] bg-[#fafaf8] px-3 py-2">
+                        <span className="text-[11px] text-[var(--muted)]">Recency</span>
+                        <div className="font-semibold text-[var(--foreground)]">
+                          {opp.factorBreakdown.recency} / 25
+                        </div>
+                      </div>
+                      <div className="rounded-lg border border-[var(--line)] bg-[#fafaf8] px-3 py-2">
+                        <span className="text-[11px] text-[var(--muted)]">Source</span>
+                        <div className="font-semibold text-[var(--foreground)]">{opp.factorBreakdown.source} / 15</div>
+                      </div>
+                    </div>
+
+                    {/* Evidence Sources */}
+                    <div className="space-y-1.5 text-xs">
+                      <p className="font-semibold text-[var(--foreground)]">Qualifying Sources</p>
+                      <div className="space-y-1.5">
+                        {opp.evidenceSummaries.map((ev) => (
+                          <div
+                            key={ev.evidenceId}
+                            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--line)]/70 bg-[#fafaf8] px-3 py-2"
+                          >
+                            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-2">
+                              <span className="rounded border border-[var(--line)] bg-white px-2 py-0.5 text-[11px] font-medium capitalize text-[var(--foreground)]">
+                                {ev.eventType.replace(/_/g, " ")}
+                              </span>
+                              <a
+                                href={ev.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 font-medium text-[var(--brand-active)] hover:underline"
+                              >
+                                {ev.title || ev.publisher || ev.url} <ExternalLink size={11} />
+                              </a>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-2 text-[11px] text-[var(--muted)]">
+                              {ev.eventDate ? <span>{ev.eventDate.slice(0, 10)}</span> : null}
+                              <span className="capitalize">{ev.sourceKind.replace(/_/g, " ")}</span>
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+
+                    {opp.unknowns.length > 0 || opp.contraryEvidence.length > 0 ? (
+                      <div className="flex flex-wrap gap-4 text-xs text-[var(--muted)]">
+                        {opp.unknowns.length > 0 ? (
+                          <span>
+                            <strong className="text-[var(--foreground)]">Unknowns:</strong> {opp.unknowns.join("; ")}
+                          </span>
+                        ) : null}
+                        {opp.contraryEvidence.length > 0 ? (
+                          <span className="inline-flex items-center gap-1 text-amber-800">
+                            <AlertTriangle size={12} /> Contrary: {opp.contraryEvidence.join("; ")}
+                          </span>
+                        ) : null}
+                      </div>
+                    ) : null}
+
+                    {opp.estimate ? (
+                      <p className="text-xs text-[var(--muted)]">
+                        <strong className="text-[var(--foreground)]">
+                          {opp.estimate.label === "confirmed" ? "Confirmed" : "Estimate"}:
+                        </strong>{" "}
+                        {opp.estimate.currency} {opp.estimate.amount.toLocaleString()} ({opp.estimate.basis})
+                        {opp.estimate.buyingWindow ? ` · Window: ${opp.estimate.buyingWindow}` : ""}
+                      </p>
+                    ) : null}
+
+                    {editingEstimateId === opp.id ? (
+                      <div className="grid gap-2 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-2.5 text-xs sm:grid-cols-5">
+                        <input
+                          type="number"
+                          value={estAmount}
+                          onChange={(e) => setEstAmount(e.target.value)}
+                          placeholder="Amount"
+                          className="h-8 rounded border border-[var(--line)] bg-white px-2"
+                        />
+                        <input
+                          type="text"
+                          value={estCurrency}
+                          onChange={(e) => setEstCurrency(e.target.value)}
+                          placeholder="GBP"
+                          className="h-8 rounded border border-[var(--line)] bg-white px-2"
+                        />
+                        <input
+                          type="text"
+                          value={estBasis}
+                          onChange={(e) => setEstBasis(e.target.value)}
+                          placeholder="Basis (required)"
+                          className="h-8 rounded border border-[var(--line)] bg-white px-2"
+                        />
+                        <select
+                          value={estLabel}
+                          onChange={(e) => setEstLabel(e.target.value as "estimate" | "confirmed")}
+                          className="h-8 rounded border border-[var(--line)] bg-white px-2"
+                        >
+                          <option value="estimate">Estimate</option>
+                          <option value="confirmed">Confirmed</option>
+                        </select>
+                        <div className="flex gap-1">
+                          <input
+                            type="text"
+                            value={estWindow}
+                            onChange={(e) => setEstWindow(e.target.value)}
+                            placeholder="Window (e.g. Q1)"
+                            className="h-8 min-w-0 flex-1 rounded border border-[var(--line)] bg-white px-2"
+                          />
+                          <Button
+                            variant="primary"
+                            className="px-2 py-1 text-xs"
+                            onClick={() => void handleSaveEstimate(opp)}
+                          >
+                            Save
+                          </Button>
+                        </div>
+                      </div>
+                    ) : null}
                   </Card>
                 );
               })}

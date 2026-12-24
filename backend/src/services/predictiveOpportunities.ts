@@ -505,7 +505,7 @@ export async function reviewPredictiveOpportunity(input: {
   workspaceId: string;
   opportunityId: string;
   actorId: string;
-  decision: "accept" | "request_research" | "dismiss";
+  decision: "accept" | "request_research" | "dismiss" | "reopen";
   reason?: string;
   ownerId?: string;
   version: number;
@@ -555,15 +555,19 @@ export async function reviewPredictiveOpportunity(input: {
       ? "accepted"
       : input.decision === "request_research"
         ? "research_requested"
-        : "dismissed";
+        : input.decision === "reopen"
+          ? "open"
+          : "dismissed";
 
   const [updated] = await db
     .update(predictiveOpportunities)
     .set({
       stage: nextStage,
       ownerId: input.ownerId !== undefined ? input.ownerId : opp.ownerId,
-      dismissedAt: input.decision === "dismiss" ? now : opp.dismissedAt,
-      dismissReason: input.decision === "dismiss" ? input.reason!.trim() : opp.dismissReason,
+      dismissedAt:
+        input.decision === "dismiss" ? now : input.decision === "reopen" ? null : opp.dismissedAt,
+      dismissReason:
+        input.decision === "dismiss" ? input.reason!.trim() : input.decision === "reopen" ? null : opp.dismissReason,
       version: sql`${predictiveOpportunities.version} + 1`,
       updatedAt: now,
     })
@@ -665,4 +669,17 @@ export async function updatePredictiveEstimate(input: {
 
   if (!updated) throw conflict("Opportunity version conflict.");
   return updated;
+}
+
+export async function deletePredictiveOpportunity(workspaceId: string, opportunityId: string) {
+  const db = getDb();
+  const [opp] = await db
+    .select({ id: predictiveOpportunities.id })
+    .from(predictiveOpportunities)
+    .where(and(eq(predictiveOpportunities.id, opportunityId), eq(predictiveOpportunities.workspaceId, workspaceId)))
+    .limit(1);
+  if (!opp) throw notFound("Opportunity not found");
+
+  await db.delete(predictiveOpportunities).where(eq(predictiveOpportunities.id, opp.id));
+  return { ok: true };
 }

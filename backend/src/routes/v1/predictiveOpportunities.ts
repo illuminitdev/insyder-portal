@@ -4,6 +4,7 @@ import { predictiveScoreBands, predictiveStages } from "../../db/schema/index.js
 import { authenticateRequired } from "../../middleware/authenticate.js";
 import { loadMembership, requireCap } from "../../middleware/requireMembership.js";
 import {
+  deletePredictiveOpportunity,
   listPredictiveOpportunities,
   logPredictiveOpportunityActivity,
   reviewPredictiveOpportunity,
@@ -100,7 +101,7 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
     const body = z
       .object({
         workspaceId: z.string().trim().optional(),
-        decision: z.enum(["accept", "request_research", "dismiss"]),
+        decision: z.enum(["accept", "request_research", "dismiss", "reopen"]),
         reason: z.string().trim().max(500).optional(),
         ownerId: z.string().trim().optional(),
         version: z.coerce.number().int().min(1),
@@ -188,5 +189,13 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
       estimateLabel: body.estimateLabel,
       buyingWindow: body.buyingWindow,
     });
+  });
+
+  app.delete("/v1/opportunities/:id", { preHandler: authenticateRequired }, async (req) => {
+    const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
+    const wsId = resolveWorkspaceId(req);
+    const m = await loadMembership(req, wsId);
+    requireCap(m, "view_accounts");
+    return deletePredictiveOpportunity(wsId, id);
   });
 }

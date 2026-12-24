@@ -94,7 +94,7 @@ export async function reviewPredictiveOpportunity(
   workspaceId: string,
   opportunityId: string,
   body: {
-    decision: "accept" | "request_research" | "dismiss";
+    decision: "accept" | "request_research" | "dismiss" | "reopen";
     reason?: string;
     ownerId?: string;
     version: number;
@@ -122,6 +122,13 @@ export async function logPredictiveActivity(
       method: "POST",
       body: JSON.stringify({ workspaceId, ...body }),
     },
+  );
+}
+
+export async function deletePredictiveOpportunity(workspaceId: string, opportunityId: string) {
+  return api<{ ok: true }>(
+    `/v1/opportunities/${encodeURIComponent(opportunityId)}?workspaceId=${encodeURIComponent(workspaceId)}`,
+    { method: "DELETE" },
   );
 }
 
