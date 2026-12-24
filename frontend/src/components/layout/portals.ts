@@ -106,6 +106,7 @@ export const PORTALS: Record<PortalKey, Portal> = {
         items: [
           { href: "/accounts/watchlist", label: "Watchlist & imports" },
           { href: "/accounts/opportunities", label: "Opportunities" },
+          { href: "/accounts/competitors", label: "Competitors" },
           { href: "/accounts/pipeline", label: "Pipeline" },
           { href: "/accounts/qualify", label: "Qualify a lead" },
           { href: "/accounts/sales-acceptance", label: "Sales acceptance" },
@@ -180,6 +181,7 @@ export const PORTALS: Record<PortalKey, Portal> = {
         items: [
           { href: "/accounts/watchlist", label: "Watchlist & imports" },
           { href: "/accounts/opportunities", label: "Opportunities" },
+          { href: "/accounts/competitors", label: "Competitors" },
           { href: "/accounts/pipeline", label: "Pipeline" },
         ],
       },
@@ -212,6 +214,7 @@ export const PORTALS: Record<PortalKey, Portal> = {
         owns: ACCOUNT_PAGES,
         items: [
           { href: "/accounts/opportunities", label: "Opportunities" },
+          { href: "/accounts/competitors", label: "Competitors" },
           { href: "/accounts/pipeline", label: "Pipeline" },
           { href: "/accounts/watchlist", label: "Watchlist" },
         ],
@@ -254,6 +257,7 @@ export const PORTALS: Record<PortalKey, Portal> = {
         owns: ACCOUNT_PAGES,
         items: [
           { href: "/accounts/opportunities", label: "Opportunities" },
+          { href: "/accounts/competitors", label: "Competitors" },
           { href: "/accounts/pipeline", label: "Pipeline" },
           { href: "/accounts/watchlist", label: "My accounts" },
         ],
