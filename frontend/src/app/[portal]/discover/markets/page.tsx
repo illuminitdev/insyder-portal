@@ -22,6 +22,7 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
+import { RegionalMap } from "@/components/discover/RegionalMap";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { formatDate } from "@/lib/utils/dates";
 import {
@@ -500,44 +501,29 @@ export default function MarketIntelligenceMapPage() {
               </div>
 
               {mapMode === "map" ? (
-                <div className="grid gap-2 sm:grid-cols-4 md:grid-cols-6">
-                  {marketView.regionalTotals.map((r) => {
-                    const selected = filters.territories?.includes(r.region);
-                    const intensity = Math.max(0.15, r.count / maxRegionCount);
-                    return (
-                      <button
-                        key={r.region}
-                        type="button"
-                        onClick={() => toggleFilter("territories", r.region)}
-                        style={{
-                          backgroundColor: selected ? undefined : `rgba(15, 23, 42, ${intensity * 0.14})`,
-                        }}
-                        className={`rounded-lg border p-3 text-left transition ${
-                          selected
-                            ? "border-[var(--brand)] bg-[var(--brand)] text-white"
-                            : "border-[var(--line)] hover:border-[var(--brand)]"
-                        }`}
-                      >
-                        <div className="text-xs font-semibold">{r.region}</div>
-                        <div className="mt-0.5 text-lg font-bold">{r.count}</div>
-                      </button>
-                    );
-                  })}
-                  {marketView.unknownCount > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => toggleFilter("territories", "UNKNOWN")}
-                      className={`rounded-lg border border-dashed p-3 text-left transition ${
-                        filters.territories?.includes("UNKNOWN")
-                          ? "border-[var(--brand)] bg-[var(--brand)] text-white"
-                          : "border-[var(--line)] bg-[var(--chip-bg)]/40"
-                      }`}
-                    >
-                      <div className="text-xs font-semibold">Unknown location</div>
-                      <div className="mt-0.5 text-lg font-bold">{marketView.unknownCount}</div>
-                    </button>
-                  ) : null}
-                </div>
+                <RegionalMap
+                  regionalTotals={marketView.regionalTotals}
+                  rows={marketView.mapRows ?? marketView.rows}
+                  unknownCount={marketView.unknownCount}
+                  selectedTerritories={filters.territories ?? []}
+                  maxRegionCount={maxRegionCount}
+                  onToggleTerritory={(region) => toggleFilter("territories", region)}
+                  onClearTerritories={() =>
+                    setFilters((prev) => {
+                      const next = { ...prev };
+                      delete next.territories;
+                      return next;
+                    })
+                  }
+                  onSelectAccount={(accountId) =>
+                    setSelectedAccounts((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(accountId)) next.delete(accountId);
+                      else next.add(accountId);
+                      return next;
+                    })
+                  }
+                />
               ) : (
                 <table className="w-full text-left text-xs">
                   <thead>
@@ -721,14 +707,14 @@ export default function MarketIntelligenceMapPage() {
                     value={contractMin}
                     onChange={(e) => setContractMin(e.target.value)}
                     placeholder="Min contract"
-                    className="h-8 w-24 rounded border border-[var(--line)] px-2"
+                    className="h-8 w-28 rounded border border-[var(--line)] px-2"
                   />
                   <input
                     type="number"
                     value={contractMax}
                     onChange={(e) => setContractMax(e.target.value)}
                     placeholder="Max contract"
-                    className="h-8 w-24 rounded border border-[var(--line)] px-2"
+                    className="h-8 w-28 rounded border border-[var(--line)] px-2"
                   />
                   <Button variant="secondary" className="px-2.5 py-1.5 text-xs" onClick={() => void handleSaveSegmentAndRange()}>
                     <Bookmark size={13} /> Save Dynamic Segment

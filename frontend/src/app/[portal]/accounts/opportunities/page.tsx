@@ -387,6 +387,11 @@ export default function PredictiveOpportunitiesPage() {
                                 ))}
                               </select>
                             ) : null}
+                            <Link href={`/accounts/opportunities/committee?opportunityId=${encodeURIComponent(opp.id)}`}>
+                              <Button variant="secondary" className="px-2.5 py-1.5 text-xs">
+                                Buying Committee
+                              </Button>
+                            </Link>
                             <Button
                               variant="primary"
                               className="px-2.5 py-1.5 text-xs"
@@ -415,6 +420,11 @@ export default function PredictiveOpportunitiesPage() {
                             <Link href={`/accounts/opportunities/plan?opportunityId=${encodeURIComponent(opp.id)}`}>
                               <Button variant="primary" className="px-3 py-1.5 text-xs">
                                 30-Day Sales Plan
+                              </Button>
+                            </Link>
+                            <Link href={`/accounts/opportunities/committee?opportunityId=${encodeURIComponent(opp.id)}`}>
+                              <Button variant="secondary" className="px-2.5 py-1.5 text-xs">
+                                Buying Committee
                               </Button>
                             </Link>
                             {(["meeting", "buyer_confirmation", "won", "lost"] as const).map((k) => (

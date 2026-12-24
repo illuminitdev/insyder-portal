@@ -337,6 +337,13 @@
       "when": 1797000000000,
       "tag": "0047_add_blog_post_approved_status",
       "breakpoints": true
+    },
+    {
+      "idx": 48,
+      "version": "7",
+      "when": 1797100000000,
+      "tag": "0048_add_buying_committee",
+      "breakpoints": true
     }
   ]
 }

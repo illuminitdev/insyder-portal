@@ -174,11 +174,16 @@ export default function OpportunityPlanPage() {
           title={data ? `AI Sales Strategist — ${data.opportunity.accountName}` : "AI Sales Strategist"}
           description="Build an editable, source-backed 30-day engagement plan and approve selected follow-up tasks."
           actions={
-            <Link href="/accounts/opportunities">
-              <Button variant="secondary">
-                <ArrowLeft size={14} /> Back to Opportunities
-              </Button>
-            </Link>
+            <div className="flex items-center gap-2">
+              <Link href={`/accounts/opportunities/committee?opportunityId=${encodeURIComponent(opportunityId)}`}>
+                <Button variant="secondary">Buying Committee</Button>
+              </Link>
+              <Link href="/accounts/opportunities">
+                <Button variant="secondary">
+                  <ArrowLeft size={14} /> Back to Opportunities
+                </Button>
+              </Link>
+            </div>
           }
         />
 

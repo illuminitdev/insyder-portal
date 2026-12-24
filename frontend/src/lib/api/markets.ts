@@ -88,6 +88,7 @@ export type MarketAccountsResponse = {
     lastJobId: string | null;
   };
   rows: MarketAccountViewRow[];
+  mapRows?: MarketAccountViewRow[];
   total: number;
   page: number;
   pageSize: number;

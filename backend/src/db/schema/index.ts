@@ -23,4 +23,5 @@ export * from "./blog.js";
 export * from "./markets.js";
 export * from "./predictiveOpportunities.js";
 export * from "./opportunityPlans.js";
+export * from "./buyingCommittee.js";
 export * from "./resources.js";
