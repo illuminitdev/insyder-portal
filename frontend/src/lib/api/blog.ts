@@ -1,6 +1,6 @@
 import { api } from "./client";
 
-export type BlogPostStatus = "draft" | "scheduled" | "published" | "archived";
+export type BlogPostStatus = "draft" | "approved" | "scheduled" | "published" | "archived";
 export type BlogPostSource = "manual" | "automated";
 export type BlogTopicStatus =
   | "pending"

@@ -141,6 +141,31 @@ export async function runBlogAutomation(opts: {
     void revalidateMarketingBlog(post.slug);
   }
 
+  // Publish approved blog posts (oldest first) into any remaining dailyLimit slots
+  if (publishedToday < dailyLimit || opts.forceOne) {
+    const approvedPosts = await db
+      .select()
+      .from(blogPosts)
+      .where(eq(blogPosts.status, "approved"))
+      .orderBy(asc(blogPosts.createdAt));
+
+    for (const post of approvedPosts) {
+      if (publishedToday >= dailyLimit && !opts.forceOne) break;
+      await db
+        .update(blogPosts)
+        .set({ status: "published", publishedAt: now, updatedAt: now })
+        .where(eq(blogPosts.id, post.id));
+      await db
+        .update(blogTopics)
+        .set({ status: "published" })
+        .where(eq(blogTopics.usedPostId, post.id));
+      publishedToday++;
+      publishedScheduled++;
+      void revalidateMarketingBlog(post.slug);
+      if (opts.forceOne) break;
+    }
+  }
+
   if (publishedToday >= dailyLimit && !opts.forceOne) {
     await recordRunLog({
       trigger,
@@ -149,7 +174,7 @@ export async function runBlogAutomation(opts: {
       duplicatesSkipped: 0,
       scheduledPublished: publishedScheduled,
       status: "success",
-      note: "published_scheduled_only",
+      note: "published_scheduled_and_approved",
     });
     return { publishedScheduled, generated: 0, topicsUsed: [] };
   }
@@ -162,13 +187,13 @@ export async function runBlogAutomation(opts: {
       duplicatesSkipped: 0,
       scheduledPublished: publishedScheduled,
       status: publishedScheduled > 0 ? "success" : "skipped",
-      note: publishedScheduled > 0 ? "published_scheduled_only" : "no_scheduled_posts_due",
+      note: publishedScheduled > 0 ? "published_scheduled_and_approved" : "no_approved_or_scheduled_posts",
     });
     return {
       publishedScheduled,
       generated: 0,
       topicsUsed: [],
-      ...(publishedScheduled === 0 ? { skippedReason: "no_scheduled_posts_due" } : {}),
+      ...(publishedScheduled === 0 ? { skippedReason: "no_approved_or_scheduled_posts" } : {}),
     };
   }
 
