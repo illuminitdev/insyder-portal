@@ -574,13 +574,9 @@ export function computeMarketMapView(input: {
   snapshotTime: string;
 }) {
   const f = input.filters;
-  const filtered = input.allRows.filter((r) => {
+  const nonTerritoryFiltered = input.allRows.filter((r) => {
     if (f.industries?.length && (!r.industry || !f.industries.includes(r.industry))) return false;
     if (f.sizeBands?.length && (!r.sizeBand || !f.sizeBands.includes(r.sizeBand))) return false;
-    if (f.territories?.length) {
-      const code = r.country ?? "UNKNOWN";
-      if (!f.territories.includes(code)) return false;
-    }
     if (f.growthSignals?.length && (!r.growthSignal || !f.growthSignals.includes(r.growthSignal))) return false;
     if (f.technologies?.length && !r.technologies.some((t) => f.technologies!.includes(t))) return false;
     if (f.incumbents?.length && (!r.incumbentName || !f.incumbents.includes(r.incumbentName))) return false;
@@ -603,8 +599,20 @@ export function computeMarketMapView(input: {
     return true;
   });
 
+  const filtered = f.territories?.length
+    ? nonTerritoryFiltered.filter((r) => f.territories!.includes(r.country ?? "UNKNOWN"))
+    : nonTerritoryFiltered;
+
   const regionMap = new Map<string, number>();
   let unknownCount = 0;
+  for (const r of nonTerritoryFiltered) {
+    if (r.country) {
+      regionMap.set(r.country, (regionMap.get(r.country) ?? 0) + 1);
+    } else {
+      unknownCount++;
+    }
+  }
+
   let knownAccounts = 0;
   let highFitCount = 0;
   let monitoredCount = 0;
@@ -614,11 +622,6 @@ export function computeMarketMapView(input: {
 
   for (const r of filtered) {
     knownAccounts++;
-    if (r.country) {
-      regionMap.set(r.country, (regionMap.get(r.country) ?? 0) + 1);
-    } else {
-      unknownCount++;
-    }
     if (r.highFit) {
       highFitCount++;
       if (r.untouched) untouchedHighFitCount++;
@@ -801,6 +804,7 @@ export async function getMarketAccounts(
       lastJobId: market.lastJobId,
     },
     rows: pagedRows,
+    mapRows: computed.rows.slice(0, 200),
     total: computed.total,
     page,
     pageSize,
