@@ -123,7 +123,10 @@ export default function MarketIntelligenceMapPage() {
           const savedLocal = window.localStorage.getItem(`market_filters_${marketId}`);
           if (savedLocal) {
             try {
-              resolvedFilters = JSON.parse(savedLocal) as MarketFilterState;
+              const parsed = JSON.parse(savedLocal) as MarketFilterState;
+              // Always default to All Regions on initial page load
+              const { territories: _ignoredTerritories, ...rest } = parsed;
+              resolvedFilters = rest;
             } catch {
               // ignore invalid localStorage
             }
@@ -135,7 +138,13 @@ export default function MarketIntelligenceMapPage() {
           pageSize: 10,
         });
         setMarketView(res);
-        setFilters(resolvedFilters ?? res.market.filters ?? {});
+        const initialFilters = resolvedFilters ?? res.market.filters ?? {};
+        if (!activeFilters && initialFilters.territories?.length) {
+          const { territories: _t, ...rest } = initialFilters;
+          setFilters(rest);
+        } else {
+          setFilters(initialFilters);
+        }
         setContractMin(res.market.annualContractMin !== null ? String(res.market.annualContractMin) : "");
         setContractMax(res.market.annualContractMax !== null ? String(res.market.annualContractMax) : "");
         setCurrency(res.market.currency || "GBP");

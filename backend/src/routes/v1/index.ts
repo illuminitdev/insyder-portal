@@ -37,6 +37,7 @@ import { marketRoutes } from "./markets.js";
 import { predictiveOpportunityRoutes } from "./predictiveOpportunities.js";
 import { opportunityPlanRoutes } from "./opportunityPlans.js";
 import { buyingCommitteeRoutes } from "./buyingCommittee.js";
+import { competitorRoutes } from "./competitors.js";
 
 export async function v1Routes(app: FastifyInstance) {
   await authRoutes(app);
@@ -77,4 +78,5 @@ export async function v1Routes(app: FastifyInstance) {
   await predictiveOpportunityRoutes(app);
   await opportunityPlanRoutes(app);
   await buyingCommitteeRoutes(app);
+  await competitorRoutes(app);
 }
