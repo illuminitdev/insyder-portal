@@ -19,6 +19,7 @@ import {
 } from "../db/schema/index.js";
 import { notFound, validationError } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
+import { addDiscoveryQuestionToPlan } from "./opportunityPlans.js";
 
 export type CoverageSummary = {
   confirmed: number;
@@ -391,6 +392,7 @@ export type UpdateCommitteePatch = {
     kind: CommitteeRelationshipKind;
     confidence?: CommitteeRelationshipConfidence;
     note?: string | null;
+    evidenceIdsJson?: string[];
   };
   removeRelationshipId?: string;
   removeMemberId?: string;
@@ -511,6 +513,7 @@ export async function updateBuyingCommittee(
       kind: rel.kind,
       confidence: rel.confidence ?? "hypothesis",
       note: rel.note?.trim() || null,
+      evidenceIdsJson: rel.evidenceIdsJson ?? [],
       createdBy: actorId,
       createdAt: now,
     });
@@ -597,4 +600,27 @@ export async function createCommitteeGapTask(
     .limit(1);
 
   return { ok: true, taskId: taskRow?.id ?? candidateId };
+}
+
+export async function createCommitteeGapQuestion(
+  workspaceId: string,
+  opportunityId: string,
+  roleKey: string,
+  actorId: string,
+  customQuestion?: string,
+) {
+  const { opp, acc } = await loadOppAndAccount(workspaceId, opportunityId);
+  const db = getDb();
+  const [role] = await db
+    .select()
+    .from(committeeRoles)
+    .where(and(eq(committeeRoles.opportunityId, opp.id), eq(committeeRoles.roleKey, roleKey)))
+    .limit(1);
+  if (!role) throw notFound("Committee role not found");
+
+  const question =
+    customQuestion?.trim() ||
+    `Who holds the ${role.roleLabel} responsibility at ${acc.name} and how are they involved in sign-off?`;
+  const result = await addDiscoveryQuestionToPlan(workspaceId, opp.id, question, actorId);
+  return { ...result, roleKey: role.roleKey, roleLabel: role.roleLabel, question };
 }

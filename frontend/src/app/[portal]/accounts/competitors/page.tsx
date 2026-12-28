@@ -679,14 +679,19 @@ export default function CompetitorsPage() {
                                   variant="secondary"
                                   className="px-2.5 py-1 text-xs"
                                   disabled={busy}
-                                  onClick={() =>
+                                  onClick={() => {
+                                    const reason = window.prompt(
+                                      `Reason for dismissing ${ev.accountName} match:`,
+                                      "Not current incumbent use",
+                                    );
+                                    if (!reason || !reason.trim()) return;
                                     void handleUpdateRecord(
                                       ev.id,
                                       ev.version,
-                                      { status: "rejected", rejectionReason: "Not current incumbent use" },
+                                      { status: "rejected", rejectionReason: reason.trim() },
                                       `Rejected match for ${ev.accountName}.`,
-                                    )
-                                  }
+                                    );
+                                  }}
                                 >
                                   <X size={12} /> Reject
                                 </Button>

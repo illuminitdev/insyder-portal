@@ -22,6 +22,7 @@ import {
   updateSupplierEvent,
 } from "../../services/competitors.js";
 import { validationError } from "../../utils/errors.js";
+import { runIdempotent } from "../../utils/idempotency.js";
 
 function resolveWorkspaceId(req: FastifyRequest, explicit?: string): string {
   const headerWs = typeof req.headers["x-workspace-id"] === "string" ? req.headers["x-workspace-id"].trim() : "";
@@ -55,9 +56,17 @@ export async function competitorRoutes(app: FastifyInstance) {
       .parse(req.body ?? {});
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
-    const res = await createCompetitor(wsId, body, m.userId);
-    return reply.status(201).send(res);
+    requireCap(m, "qualify");
+    const idempotencyKey =
+      typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    const out = await runIdempotent({
+      workspaceId: wsId,
+      routeKey: "POST /v1/competitors",
+      idempotencyKey,
+      payload: body,
+      execute: async () => ({ statusCode: 201, body: await createCompetitor(wsId, body, m.userId) }),
+    });
+    return reply.status(out.statusCode).send(out.body);
   });
 
   app.patch("/v1/competitors/:id", { preHandler: authenticateRequired }, async (req) => {
@@ -118,12 +127,22 @@ export async function competitorRoutes(app: FastifyInstance) {
       .parse(req.body ?? {});
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
-    const res = await createSupplierEvent(wsId, body, m.userId);
-    return reply.status(201).send(res);
+    requireCap(m, "qualify");
+    const idempotencyKey =
+      (typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined) ??
+      body.idempotencyKey ??
+      undefined;
+    const out = await runIdempotent({
+      workspaceId: wsId,
+      routeKey: "POST /v1/supplier-events",
+      idempotencyKey,
+      payload: body,
+      execute: async () => ({ statusCode: 201, body: await createSupplierEvent(wsId, body, m.userId) }),
+    });
+    return reply.status(out.statusCode).send(out.body);
   });
 
-  app.patch("/v1/supplier-events/:id", { preHandler: authenticateRequired }, async (req) => {
+  app.patch("/v1/supplier-events/:id", { preHandler: authenticateRequired }, async (req, reply) => {
     const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
     const body = z
       .object({
@@ -141,8 +160,17 @@ export async function competitorRoutes(app: FastifyInstance) {
       .parse(req.body ?? {});
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
-    return updateSupplierEvent(wsId, id, body);
+    requireCap(m, "qualify");
+    const idempotencyKey =
+      typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    const out = await runIdempotent({
+      workspaceId: wsId,
+      routeKey: `PATCH /v1/supplier-events/${id}`,
+      idempotencyKey,
+      payload: body,
+      execute: async () => ({ statusCode: 200, body: await updateSupplierEvent(wsId, id, body) }),
+    });
+    return reply.status(out.statusCode).send(out.body);
   });
 
   app.post("/v1/supplier-events/discover", { preHandler: authenticateRequired }, async (req) => {

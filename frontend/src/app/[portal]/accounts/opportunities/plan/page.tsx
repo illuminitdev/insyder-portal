@@ -401,6 +401,23 @@ export default function OpportunityPlanPage() {
                     }
                     className="w-full rounded-lg border border-[var(--line)] p-3 text-sm"
                   />
+                  {sections.whatToOffer.collateralCited.length > 0 && (
+                    <div className="space-y-1 text-xs text-[var(--muted)]">
+                      <span className="font-medium">Approved Collateral Cited:</span>
+                      <div className="flex flex-wrap gap-1.5">
+                        {sections.whatToOffer.collateralCited.map((c, idx) => (
+                          <Badge key={idx} tone="default">
+                            {c}
+                          </Badge>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                  {sections.whatToOffer.caseStudies.length > 0 && (
+                    <div className="space-y-1 text-xs text-[var(--muted)]">
+                      <span className="font-medium">Case Studies:</span> {sections.whatToOffer.caseStudies.join(", ")}
+                    </div>
+                  )}
                 </Card>
 
                 {/* 4. Conversation */}
@@ -445,6 +462,20 @@ export default function OpportunityPlanPage() {
                       />
                     ))}
                   </div>
+                  <label className="block space-y-1 text-xs font-medium text-[var(--muted)]">
+                    Proposed Next Step
+                    <input
+                      type="text"
+                      value={sections.conversation.nextStep}
+                      onChange={(e) =>
+                        setSections({
+                          ...sections,
+                          conversation: { ...sections.conversation, nextStep: e.target.value },
+                        })
+                      }
+                      className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-sm text-[var(--foreground)]"
+                    />
+                  </label>
                 </Card>
 
                 {/* 5. 30-Day Action Plan */}

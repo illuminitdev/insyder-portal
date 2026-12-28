@@ -210,7 +210,7 @@ export async function marketRoutes(app: FastifyInstance) {
     return deleteMarket(wsId, id);
   });
 
-  app.post("/v1/markets/:id/monitor", { preHandler: authenticateRequired }, async (req) => {
+  app.post("/v1/markets/:id/monitor", { preHandler: authenticateRequired }, async (req, reply) => {
     const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
     const body = z
       .object({
@@ -223,15 +223,28 @@ export async function marketRoutes(app: FastifyInstance) {
     const m = await loadMembership(req, wsId);
     requireCap(m, "discover");
 
-    return sendMarketAccountsToMonitor({
+    const idempotencyKey =
+      typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    const out = await runIdempotent({
       workspaceId: wsId,
-      marketId: id,
-      userId: m.userId,
-      accountIds: body.accountIds,
+      routeKey: `POST /v1/markets/${id}/monitor`,
+      idempotencyKey,
+      payload: body,
+      execute: async () => ({
+        statusCode: 200,
+        body: await sendMarketAccountsToMonitor({
+          workspaceId: wsId,
+          marketId: id,
+          userId: m.userId,
+          accountIds: body.accountIds,
+        }),
+      }),
     });
+    reply.status(out.statusCode);
+    return out.body;
   });
 
-  app.post("/v1/markets/:id/research", { preHandler: authenticateRequired }, async (req) => {
+  app.post("/v1/markets/:id/research", { preHandler: authenticateRequired }, async (req, reply) => {
     const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
     const body = z
       .object({
@@ -244,12 +257,25 @@ export async function marketRoutes(app: FastifyInstance) {
     const m = await loadMembership(req, wsId);
     requireCap(m, "discover");
 
-    return researchMarketAccounts({
-      tenantId: m.tenantId,
+    const idempotencyKey =
+      typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    const out = await runIdempotent({
       workspaceId: wsId,
-      marketId: id,
-      userId: m.userId,
-      accountIds: body.accountIds,
+      routeKey: `POST /v1/markets/${id}/research`,
+      idempotencyKey,
+      payload: body,
+      execute: async () => ({
+        statusCode: 200,
+        body: await researchMarketAccounts({
+          tenantId: m.tenantId,
+          workspaceId: wsId,
+          marketId: id,
+          userId: m.userId,
+          accountIds: body.accountIds,
+        }),
+      }),
     });
+    reply.status(out.statusCode);
+    return out.body;
   });
 }

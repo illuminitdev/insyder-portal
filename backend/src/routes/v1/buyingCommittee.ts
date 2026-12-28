@@ -10,12 +10,14 @@ import {
 import { authenticateRequired } from "../../middleware/authenticate.js";
 import { loadMembership, requireCap } from "../../middleware/requireMembership.js";
 import {
+  createCommitteeGapQuestion,
   createCommitteeGapTask,
   getBuyingCommittee,
   suggestBuyingCommittee,
   updateBuyingCommittee,
 } from "../../services/buyingCommittee.js";
 import { validationError } from "../../utils/errors.js";
+import { runIdempotent } from "../../utils/idempotency.js";
 
 function resolveWorkspaceId(req: FastifyRequest, explicit?: string): string {
   const headerWs = typeof req.headers["x-workspace-id"] === "string" ? req.headers["x-workspace-id"].trim() : "";
@@ -80,6 +82,7 @@ const patchBodySchema = z.object({
       kind: z.enum(committeeRelationshipKinds),
       confidence: z.enum(committeeRelationshipConfidences).optional(),
       note: z.string().trim().max(400).nullable().optional(),
+      evidenceIdsJson: z.array(z.string().trim()).optional(),
     })
     .optional(),
   removeRelationshipId: z.string().trim().min(1).optional(),
@@ -96,22 +99,40 @@ export async function buyingCommitteeRoutes(app: FastifyInstance) {
     return getBuyingCommittee(wsId, id);
   });
 
-  app.patch("/v1/opportunities/:id/committee", { preHandler: authenticateRequired }, async (req) => {
+  app.patch("/v1/opportunities/:id/committee", { preHandler: authenticateRequired }, async (req, reply) => {
     const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
     const body = patchBodySchema.parse(req.body ?? {});
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
-    return updateBuyingCommittee(wsId, id, body, m.userId);
+    requireCap(m, "qualify");
+    const idemKey = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"].trim() : undefined;
+    const out = await runIdempotent({
+      workspaceId: wsId,
+      routeKey: `PATCH:/v1/opportunities/${id}/committee`,
+      idempotencyKey: idemKey,
+      payload: { id, ...body },
+      execute: async () => ({ statusCode: 200, body: await updateBuyingCommittee(wsId, id, body, m.userId) }),
+    });
+    reply.status(out.statusCode);
+    return out.body;
   });
 
-  app.post("/v1/opportunities/:id/committee/suggest", { preHandler: authenticateRequired }, async (req) => {
+  app.post("/v1/opportunities/:id/committee/suggest", { preHandler: authenticateRequired }, async (req, reply) => {
     const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
     const body = z.object({ workspaceId: z.string().trim().optional() }).parse(req.body ?? {});
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
-    return suggestBuyingCommittee(wsId, id, m.userId);
+    requireCap(m, "qualify");
+    const idemKey = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"].trim() : undefined;
+    const out = await runIdempotent({
+      workspaceId: wsId,
+      routeKey: `POST:/v1/opportunities/${id}/committee/suggest`,
+      idempotencyKey: idemKey,
+      payload: { id, ...body },
+      execute: async () => ({ statusCode: 200, body: await suggestBuyingCommittee(wsId, id, m.userId) }),
+    });
+    reply.status(out.statusCode);
+    return out.body;
   });
 
   app.post("/v1/opportunities/:id/committee/gap-task", { preHandler: authenticateRequired }, async (req, reply) => {
@@ -124,9 +145,43 @@ export async function buyingCommitteeRoutes(app: FastifyInstance) {
       .parse(req.body);
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
-    const res = await createCommitteeGapTask(wsId, id, body.roleKey, m.userId);
-    reply.status(201);
-    return res;
+    requireCap(m, "tasks");
+    const idemKey = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"].trim() : undefined;
+    const out = await runIdempotent({
+      workspaceId: wsId,
+      routeKey: `POST:/v1/opportunities/${id}/committee/gap-task`,
+      idempotencyKey: idemKey,
+      payload: { id, ...body },
+      execute: async () => ({ statusCode: 201, body: await createCommitteeGapTask(wsId, id, body.roleKey, m.userId) }),
+    });
+    reply.status(out.statusCode);
+    return out.body;
+  });
+
+  app.post("/v1/opportunities/:id/committee/gap-question", { preHandler: authenticateRequired }, async (req, reply) => {
+    const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
+    const body = z
+      .object({
+        workspaceId: z.string().trim().optional(),
+        roleKey: z.string().trim().min(1),
+        question: z.string().trim().max(400).optional(),
+      })
+      .parse(req.body);
+    const wsId = resolveWorkspaceId(req, body.workspaceId);
+    const m = await loadMembership(req, wsId);
+    requireCap(m, "qualify");
+    const idemKey = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"].trim() : undefined;
+    const out = await runIdempotent({
+      workspaceId: wsId,
+      routeKey: `POST:/v1/opportunities/${id}/committee/gap-question`,
+      idempotencyKey: idemKey,
+      payload: { id, ...body },
+      execute: async () => ({
+        statusCode: 200,
+        body: await createCommitteeGapQuestion(wsId, id, body.roleKey, m.userId, body.question),
+      }),
+    });
+    reply.status(out.statusCode);
+    return out.body;
   });
 }

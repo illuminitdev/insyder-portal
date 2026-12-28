@@ -25,6 +25,7 @@ import { Modal } from "@/components/ui/Modal";
 import { RegionalMap } from "@/components/discover/RegionalMap";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { formatDate } from "@/lib/utils/dates";
+import { api } from "@/lib/api/client";
 import {
   createMarket,
   deleteMarket,
@@ -123,10 +124,7 @@ export default function MarketIntelligenceMapPage() {
           const savedLocal = window.localStorage.getItem(`market_filters_${marketId}`);
           if (savedLocal) {
             try {
-              const parsed = JSON.parse(savedLocal) as MarketFilterState;
-              // Always default to All Regions on initial page load
-              const { territories: _ignoredTerritories, ...rest } = parsed;
-              resolvedFilters = rest;
+              resolvedFilters = JSON.parse(savedLocal) as MarketFilterState;
             } catch {
               // ignore invalid localStorage
             }
@@ -139,12 +137,7 @@ export default function MarketIntelligenceMapPage() {
         });
         setMarketView(res);
         const initialFilters = resolvedFilters ?? res.market.filters ?? {};
-        if (!activeFilters && initialFilters.territories?.length) {
-          const { territories: _t, ...rest } = initialFilters;
-          setFilters(rest);
-        } else {
-          setFilters(initialFilters);
-        }
+        setFilters(initialFilters);
         setContractMin(res.market.annualContractMin !== null ? String(res.market.annualContractMin) : "");
         setContractMax(res.market.annualContractMax !== null ? String(res.market.annualContractMax) : "");
         setCurrency(res.market.currency || "GBP");
@@ -233,6 +226,19 @@ export default function MarketIntelligenceMapPage() {
         },
         key,
       );
+      if (res.jobId && res.status !== "complete") {
+        setNotice("Building Market Intelligence Map…");
+        for (let attempt = 0; attempt < 30; attempt++) {
+          await new Promise((r) => setTimeout(r, 1000));
+          const job = await api<{ status: "queued" | "running" | "complete" | "partial" | "failed"; error?: { message: string } | null }>(
+            `/v1/jobs/${encodeURIComponent(res.jobId)}`,
+          );
+          if (job.status === "complete" || job.status === "partial") break;
+          if (job.status === "failed") {
+            throw new Error(job.error?.message || "Market creation job failed");
+          }
+        }
+      }
       setBuilderOpen(false);
       setModalError(null);
       setPreviewToken(null);
@@ -1057,6 +1063,36 @@ export default function MarketIntelligenceMapPage() {
                         <span>Row errors: {csvPreview.rowErrors.length}</span>
                         <span>Ambiguous subsidiaries: {csvPreview.ambiguousSubsidiaries.length}</span>
                       </div>
+                      {csvPreview.rowErrors.length > 0 ? (
+                        <div className="max-h-28 space-y-1 overflow-y-auto rounded border border-red-200 bg-red-50 p-2 text-[11px] text-red-900">
+                          <p className="font-semibold">Row Errors ({csvPreview.rowErrors.length}):</p>
+                          {csvPreview.rowErrors.map((err, idx) => (
+                            <div key={idx}>
+                              Row {err.row} ({err.company || "unnamed"}): {err.message}
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                      {csvPreview.duplicates.length > 0 ? (
+                        <div className="max-h-28 space-y-1 overflow-y-auto rounded border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-800">
+                          <p className="font-semibold">Duplicates ({csvPreview.duplicates.length}):</p>
+                          {csvPreview.duplicates.map((dup, idx) => (
+                            <div key={idx}>
+                              <strong>{dup.company}</strong> ({dup.domain ?? "no domain"}) — {dup.reason}
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                      {csvPreview.exclusions.length > 0 ? (
+                        <div className="max-h-28 space-y-1 overflow-y-auto rounded border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-800">
+                          <p className="font-semibold">Exclusions ({csvPreview.exclusions.length}):</p>
+                          {csvPreview.exclusions.map((exc, idx) => (
+                            <div key={idx}>
+                              <strong>{exc.company}</strong> ({exc.domain ?? "no domain"}) — {exc.reason}
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
                       {csvPreview.ambiguousSubsidiaries.length > 0 ? (
                         <div className="space-y-1.5 rounded border border-amber-200 bg-amber-50 p-2 text-[11px]">
                           <p className="font-semibold text-amber-900">

@@ -24,6 +24,7 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import {
+  createCommitteeGapQuestion,
   createCommitteeGapTask,
   getBuyingCommittee,
   suggestBuyingCommittee,
@@ -224,6 +225,24 @@ export default function BuyingCommitteePage() {
     }
   }
 
+  async function handleGapQuestion(roleKey: string) {
+    if (!workspaceId || !opportunityId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await createCommitteeGapQuestion(workspaceId, opportunityId, roleKey);
+      setNotice(
+        res.added
+          ? `Added discovery question to 30-day plan: "${res.question}"`
+          : `Question ready (${res.reason ?? "no active plan yet"}): "${res.question}"`,
+      );
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not add discovery question");
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (!opportunityId) {
     return <ErrorState message="Missing opportunityId in URL." />;
   }
@@ -315,18 +334,28 @@ export default function BuyingCommitteePage() {
                         <p className="text-xs text-[var(--muted)]">
                           {roleMembers.length > 0
                             ? roleMembers.map((m) => m.personName).join(", ")
-                            : "No stakeholder mapped yet"}
+                            : r.gapReason || "No stakeholder mapped yet"}
                         </p>
                         <div className="flex flex-wrap items-center gap-2 pt-1 text-xs">
-                          {r.status === "missing" && (
-                            <Button
-                              variant="secondary"
-                              className="px-2 py-1 text-[11px]"
-                              disabled={busy}
-                              onClick={() => void handleGapTask(r.roleKey)}
-                            >
-                              Create Research Task
-                            </Button>
+                          {(r.status === "missing" || r.status === "suggested") && (
+                            <>
+                              <Button
+                                variant="secondary"
+                                className="px-2 py-1 text-[11px]"
+                                disabled={busy}
+                                onClick={() => void handleGapTask(r.roleKey)}
+                              >
+                                Create Research Task
+                              </Button>
+                              <Button
+                                variant="secondary"
+                                className="px-2 py-1 text-[11px]"
+                                disabled={busy}
+                                onClick={() => void handleGapQuestion(r.roleKey)}
+                              >
+                                Add Question to 03
+                              </Button>
+                            </>
                           )}
                           <button
                             type="button"

@@ -3,11 +3,13 @@ import {
   isJobActivityRecent,
   JOB_CRM_IMPORT,
   JOB_IMPORT,
+  JOB_MARKET_CREATE,
   JOB_RESEARCH,
   markJobActivity,
   notifyWorkers,
   registerWorker,
 } from "./queue.js";
+import { executeMarketCreation, type MarketCreationJobData } from "../services/markets.js";
 import { handleCrmImport } from "./handlers/crmImport.js";
 import { handleCsvImport } from "./handlers/csvImport.js";
 import { handleResearchRun } from "./handlers/researchRun.js";
@@ -17,6 +19,8 @@ import { enqueueDueMonitors, handleMonitorCheck, JOB_MONITOR_CHECK, type Monitor
 import { failStaleResearchRuns } from "./staleRuns.js";
 import { handleEmailSync, JOB_EMAIL_SYNC, resumeEmailSync, type EmailSyncJob } from "./emailQueue.js";
 import { msUntilNextDailyRun, parseDailyTimeUtc } from "./dailySchedule.js";
+import { runDailyOpportunityRecompute } from "../services/predictiveOpportunities.js";
+import { deliverDueSupplierReminders } from "../services/competitors.js";
 
 const STALE_SWEEP_MS = 30 * 60_000;
 const IDLE_POLL_SECONDS = 3 * 3600;
@@ -65,6 +69,17 @@ export async function startWorker(opts: StartWorkerOptions = {}) {
           retryCount: job.retryCount ?? 0,
           retryLimit: job.retryLimit ?? 0,
         });
+      }),
+    ),
+  );
+
+  await boss.createQueue(JOB_MARKET_CREATE);
+  registerWorker(
+    await boss.work<MarketCreationJobData>(
+      JOB_MARKET_CREATE,
+      { ...poll },
+      tracked(async ([job]) => {
+        if (job) await executeMarketCreation(job.data);
       }),
     ),
   );
@@ -155,13 +170,34 @@ export async function startWorker(opts: StartWorkerOptions = {}) {
       console.error("[monitor-scheduler]", err);
     }
   };
+  const runDailyMaintenance = async () => {
+    try {
+      const oppRes = await runDailyOpportunityRecompute();
+      if (oppRes.workspacesProcessed) {
+        console.log(`[opportunity-recompute] recomputed ${oppRes.workspacesProcessed} workspace(s)`);
+      }
+    } catch (err) {
+      console.error("[opportunity-recompute]", err);
+    }
+    try {
+      const remRes = await deliverDueSupplierReminders();
+      if (remRes.checked) {
+        console.log(`[supplier-reminders] sent=${remRes.sent} cancelled=${remRes.cancelled}`);
+      }
+    } catch (err) {
+      console.error("[supplier-reminders]", err);
+    }
+  };
+
   // Catch-up at startup (the host may have been asleep at the daily time), then once a day
   void runMonitors();
+  void deliverDueSupplierReminders().catch((err) => console.error("[supplier-reminders]", err));
   const dailyMinutes = parseDailyTimeUtc(opts.monitorDailyTimeUtc);
   const scheduleDaily = () => {
     setTimeout(async () => {
       await sweep();
       await runMonitors();
+      await runDailyMaintenance();
       scheduleDaily();
     }, msUntilNextDailyRun(dailyMinutes));
   };
