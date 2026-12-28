@@ -96,6 +96,7 @@ export type DiscoveryRow = {
   companySummary?: string | null;
   isNew: boolean;
   identityNeedsReview: boolean;
+  assigned?: boolean;
   trigger: { title: string | null; summary: string | null; eventDate: string | null; url: string };
   sources: number;
   fitScore: number | null;

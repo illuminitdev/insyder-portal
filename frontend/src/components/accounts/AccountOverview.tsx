@@ -517,6 +517,21 @@ export function SignalsPanel({
                     </div>
                     <h3 className="mt-2.5 text-[18px] font-semibold leading-snug tracking-[-0.01em] sm:text-[20px]">{title}</h3>
                     {body ? <p className="mt-2 text-[15px] leading-relaxed text-[var(--plum)]">{body}</p> : null}
+                    {e.opportunity ? (
+                      <div className="mt-4 rounded-[12px] border border-[var(--brand)]/20 bg-white px-4 py-3.5">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-[0.1em] text-[var(--brand-active)]">
+                            <Target size={13} aria-hidden /> Opportunity
+                          </span>
+                          <span className="rounded-full bg-[var(--brand-tint)] px-3 py-0.5 text-[12.5px] font-semibold text-[var(--brand-active)]">
+                            {e.opportunity.productName}
+                          </span>
+                        </div>
+                        <p className="mt-1.5 text-[14.5px] leading-relaxed text-[var(--foreground)]">
+                          {e.opportunity.angle}
+                        </p>
+                      </div>
+                    ) : null}
                     <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-[12px] bg-white px-4 py-3 text-[14px]">
                       {e.reviewedAt ? (
                         <span className="inline-flex items-center gap-2 font-medium text-[var(--foreground)]">

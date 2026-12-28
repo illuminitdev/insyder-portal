@@ -39,6 +39,12 @@ export function generateWhyNow(accountId: string, workspaceId: string) {
   );
 }
 
+export type SignalOpportunity = {
+  productName: string;
+  productDescription: string | null;
+  angle: string;
+};
+
 export type EvidenceItem = {
   id: string;
   excerpt: string | null;
@@ -56,6 +62,7 @@ export type EvidenceItem = {
   reviewedBy: string | null;
   freshness: "fresh" | "stale" | "date_unknown";
   contradiction: boolean;
+  opportunity?: SignalOpportunity | null;
 };
 
 export type Signal = {

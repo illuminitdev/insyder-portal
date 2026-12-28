@@ -139,11 +139,29 @@ export async function handleResearchRun(
         .limit(1);
       const offerExclusions = offer ? (JSON.parse(offer.exclusionsJson) as string[]) : [];
       const suppressed = await activeSuppressionSet(run.workspaceId);
+      const existingDomains =
+        mode === "discovery" || mode === "webset"
+          ? (
+              await db
+                .select({ domain: accounts.domain })
+                .from(accounts)
+                .where(
+                  and(
+                    eq(accounts.workspaceId, run.workspaceId),
+                    eq(accounts.tenantId, run.tenantId),
+                    isNull(accounts.mergedIntoId),
+                  ),
+                )
+            )
+              .map((a) => normalizeDomain(a.domain))
+              .filter((d): d is string => Boolean(d))
+          : [];
       filters.excludeDomains = [
         ...new Set([
           ...(filters.excludeDomains ?? []),
           ...offerExclusions.map((e) => normalizeDomain(e)).filter((d): d is string => Boolean(d)),
           ...[...suppressed].filter((v) => !v.includes("@")),
+          ...existingDomains,
         ]),
       ];
 
@@ -395,6 +413,7 @@ async function accountsFromSignals(
   let unmatched = 0;
   let skippedSuppressed = 0;
   let skippedDismissed = 0;
+  let skippedExisting = 0;
   // New accounts join the playbook the run was made with
   const runPlaybookKey = await playbookKeyOfRun(run);
 
@@ -428,6 +447,10 @@ async function accountsFromSignals(
 
     if (target?.dismissed) {
       skippedDismissed++;
+      continue;
+    }
+    if (target && (mode === "discovery" || mode === "webset")) {
+      skippedExisting++;
       continue;
     }
 
@@ -561,6 +584,7 @@ async function accountsFromSignals(
     skippedNotCompany,
     skippedSuppressed,
     skippedDismissed,
+    skippedExisting,
     noResults: items.length === 0,
   };
 }
