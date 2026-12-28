@@ -22,6 +22,7 @@ import {
 import { conflict, notFound, unprocessable } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
 import { shouldInferReplacementOpportunity } from "./competitors.js";
+import { rulesOf } from "./playbooks.js";
 
 export type EvidenceCandidate = {
   evidenceId: string;
@@ -885,31 +886,31 @@ export async function recomputeWorkspaceOpportunities(input: {
         rulesJson: playbookVersions.rulesJson,
       })
       .from(playbookVersions)
-      .where(eq(playbookVersions.workspaceId, input.workspaceId)),
+      .where(eq(playbookVersions.workspaceId, input.workspaceId))
+      .orderBy(desc(playbookVersions.version)),
   ]);
 
   const seenCombos = new Map<string, Partial<PlaybookRuleInput>>();
+  const seenTemplates = new Set<string>();
   for (const pb of wsPlaybooks) {
-    try {
-      const rules = JSON.parse(pb.rulesJson) as {
-        offerId?: string;
-        primaryEventType?: string;
-        supportingEventTypes?: string[];
-        industries?: string[];
-      };
-      const offerId = rules.offerId || "default";
-      const key = `${offerId}::${pb.templateKey}`;
-      if (!seenCombos.has(key)) {
-        seenCombos.set(key, {
-          offerId,
-          playbookId: pb.templateKey,
-          primaryEventType: rules.primaryEventType,
-          supportingEventTypes: rules.supportingEventTypes,
-          targetIndustries: rules.industries?.length ? rules.industries : undefined,
-        });
-      }
-    } catch {
-      // ignore malformed rulesJson
+    // Only evaluate the latest version of each playbook template.
+    if (seenTemplates.has(pb.templateKey)) continue;
+    seenTemplates.add(pb.templateKey);
+
+    const rules = rulesOf(pb);
+    if (rules.archived) continue;
+    if (!rules.primaryEventType && !rules.offerId) continue;
+
+    const offerId = rules.offerId || "default";
+    const key = `${offerId}::${pb.templateKey}`;
+    if (!seenCombos.has(key)) {
+      seenCombos.set(key, {
+        offerId,
+        playbookId: pb.templateKey,
+        primaryEventType: rules.primaryEventType,
+        supportingEventTypes: rules.supportingEventTypes,
+        targetIndustries: rules.industries?.length ? rules.industries : undefined,
+      });
     }
   }
 
