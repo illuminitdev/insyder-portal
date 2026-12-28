@@ -117,6 +117,7 @@ export async function previewMarket(body: {
   workspaceId: string;
   website?: string | null;
   offerText?: string | null;
+  filters?: Partial<MarketCriteria>;
 }) {
   return api<{
     previewToken: string;
