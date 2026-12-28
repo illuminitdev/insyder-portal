@@ -176,6 +176,12 @@ export default function PlatformResourcesPage() {
     void loadLeads();
   }, [loadLeads]);
 
+  useEffect(() => {
+    if (!notice) return;
+    const t = setTimeout(() => setNotice(null), 5000);
+    return () => clearTimeout(t);
+  }, [notice]);
+
   function openCreate() {
     setEditing(null);
     setType("guide");

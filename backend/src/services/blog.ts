@@ -242,7 +242,7 @@ export async function listAdminBlogPosts(opts: {
     .from(blogPosts)
     .groupBy(blogPosts.status);
 
-  const counts = { draft: 0, scheduled: 0, published: 0, archived: 0 };
+  const counts = { draft: 0, approved: 0, scheduled: 0, published: 0, archived: 0 };
   for (const r of allStatuses) {
     if (r.status in counts) counts[r.status as BlogPostStatus] = r.count;
   }

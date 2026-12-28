@@ -48,6 +48,7 @@ export async function jobRoutes(app: FastifyInstance) {
       workspaceId: run.workspaceId,
       mode: run.mode,
       status: mapJobState(run.status),
+      canManualRetry: mapJobState(run.status) === "failed",
       progressPct: run.progressPct,
       reservedUnits: run.budgetReserved,
       chargedUnits: run.budgetActual ?? null,

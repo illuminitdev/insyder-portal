@@ -22,8 +22,10 @@ import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { Modal } from "@/components/ui/Modal";
+import { RegionalMap } from "@/components/discover/RegionalMap";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { formatDate } from "@/lib/utils/dates";
+import { api } from "@/lib/api/client";
 import {
   createMarket,
   deleteMarket,
@@ -134,7 +136,8 @@ export default function MarketIntelligenceMapPage() {
           pageSize: 10,
         });
         setMarketView(res);
-        setFilters(resolvedFilters ?? res.market.filters ?? {});
+        const initialFilters = resolvedFilters ?? res.market.filters ?? {};
+        setFilters(initialFilters);
         setContractMin(res.market.annualContractMin !== null ? String(res.market.annualContractMin) : "");
         setContractMax(res.market.annualContractMax !== null ? String(res.market.annualContractMax) : "");
         setCurrency(res.market.currency || "GBP");
@@ -223,6 +226,19 @@ export default function MarketIntelligenceMapPage() {
         },
         key,
       );
+      if (res.jobId && res.status !== "complete") {
+        setNotice("Building Market Intelligence Map…");
+        for (let attempt = 0; attempt < 30; attempt++) {
+          await new Promise((r) => setTimeout(r, 1000));
+          const job = await api<{ status: "queued" | "running" | "complete" | "partial" | "failed"; error?: { message: string } | null }>(
+            `/v1/jobs/${encodeURIComponent(res.jobId)}`,
+          );
+          if (job.status === "complete" || job.status === "partial") break;
+          if (job.status === "failed") {
+            throw new Error(job.error?.message || "Market creation job failed");
+          }
+        }
+      }
       setBuilderOpen(false);
       setModalError(null);
       setPreviewToken(null);
@@ -500,44 +516,29 @@ export default function MarketIntelligenceMapPage() {
               </div>
 
               {mapMode === "map" ? (
-                <div className="grid gap-2 sm:grid-cols-4 md:grid-cols-6">
-                  {marketView.regionalTotals.map((r) => {
-                    const selected = filters.territories?.includes(r.region);
-                    const intensity = Math.max(0.15, r.count / maxRegionCount);
-                    return (
-                      <button
-                        key={r.region}
-                        type="button"
-                        onClick={() => toggleFilter("territories", r.region)}
-                        style={{
-                          backgroundColor: selected ? undefined : `rgba(15, 23, 42, ${intensity * 0.14})`,
-                        }}
-                        className={`rounded-lg border p-3 text-left transition ${
-                          selected
-                            ? "border-[var(--brand)] bg-[var(--brand)] text-white"
-                            : "border-[var(--line)] hover:border-[var(--brand)]"
-                        }`}
-                      >
-                        <div className="text-xs font-semibold">{r.region}</div>
-                        <div className="mt-0.5 text-lg font-bold">{r.count}</div>
-                      </button>
-                    );
-                  })}
-                  {marketView.unknownCount > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => toggleFilter("territories", "UNKNOWN")}
-                      className={`rounded-lg border border-dashed p-3 text-left transition ${
-                        filters.territories?.includes("UNKNOWN")
-                          ? "border-[var(--brand)] bg-[var(--brand)] text-white"
-                          : "border-[var(--line)] bg-[var(--chip-bg)]/40"
-                      }`}
-                    >
-                      <div className="text-xs font-semibold">Unknown location</div>
-                      <div className="mt-0.5 text-lg font-bold">{marketView.unknownCount}</div>
-                    </button>
-                  ) : null}
-                </div>
+                <RegionalMap
+                  regionalTotals={marketView.regionalTotals}
+                  rows={marketView.mapRows ?? marketView.rows}
+                  unknownCount={marketView.unknownCount}
+                  selectedTerritories={filters.territories ?? []}
+                  maxRegionCount={maxRegionCount}
+                  onToggleTerritory={(region) => toggleFilter("territories", region)}
+                  onClearTerritories={() =>
+                    setFilters((prev) => {
+                      const next = { ...prev };
+                      delete next.territories;
+                      return next;
+                    })
+                  }
+                  onSelectAccount={(accountId) =>
+                    setSelectedAccounts((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(accountId)) next.delete(accountId);
+                      else next.add(accountId);
+                      return next;
+                    })
+                  }
+                />
               ) : (
                 <table className="w-full text-left text-xs">
                   <thead>
@@ -721,14 +722,14 @@ export default function MarketIntelligenceMapPage() {
                     value={contractMin}
                     onChange={(e) => setContractMin(e.target.value)}
                     placeholder="Min contract"
-                    className="h-8 w-24 rounded border border-[var(--line)] px-2"
+                    className="h-8 w-28 rounded border border-[var(--line)] px-2"
                   />
                   <input
                     type="number"
                     value={contractMax}
                     onChange={(e) => setContractMax(e.target.value)}
                     placeholder="Max contract"
-                    className="h-8 w-24 rounded border border-[var(--line)] px-2"
+                    className="h-8 w-28 rounded border border-[var(--line)] px-2"
                   />
                   <Button variant="secondary" className="px-2.5 py-1.5 text-xs" onClick={() => void handleSaveSegmentAndRange()}>
                     <Bookmark size={13} /> Save Dynamic Segment
@@ -1062,6 +1063,36 @@ export default function MarketIntelligenceMapPage() {
                         <span>Row errors: {csvPreview.rowErrors.length}</span>
                         <span>Ambiguous subsidiaries: {csvPreview.ambiguousSubsidiaries.length}</span>
                       </div>
+                      {csvPreview.rowErrors.length > 0 ? (
+                        <div className="max-h-28 space-y-1 overflow-y-auto rounded border border-red-200 bg-red-50 p-2 text-[11px] text-red-900">
+                          <p className="font-semibold">Row Errors ({csvPreview.rowErrors.length}):</p>
+                          {csvPreview.rowErrors.map((err, idx) => (
+                            <div key={idx}>
+                              Row {err.row} ({err.company || "unnamed"}): {err.message}
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                      {csvPreview.duplicates.length > 0 ? (
+                        <div className="max-h-28 space-y-1 overflow-y-auto rounded border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-800">
+                          <p className="font-semibold">Duplicates ({csvPreview.duplicates.length}):</p>
+                          {csvPreview.duplicates.map((dup, idx) => (
+                            <div key={idx}>
+                              <strong>{dup.company}</strong> ({dup.domain ?? "no domain"}) — {dup.reason}
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                      {csvPreview.exclusions.length > 0 ? (
+                        <div className="max-h-28 space-y-1 overflow-y-auto rounded border border-slate-200 bg-slate-50 p-2 text-[11px] text-slate-800">
+                          <p className="font-semibold">Exclusions ({csvPreview.exclusions.length}):</p>
+                          {csvPreview.exclusions.map((exc, idx) => (
+                            <div key={idx}>
+                              <strong>{exc.company}</strong> ({exc.domain ?? "no domain"}) — {exc.reason}
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
                       {csvPreview.ambiguousSubsidiaries.length > 0 ? (
                         <div className="space-y-1.5 rounded border border-amber-200 bg-amber-50 p-2 text-[11px]">
                           <p className="font-semibold text-amber-900">

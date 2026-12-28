@@ -1,6 +1,6 @@
 import { boolean, index, integer, jsonb, pgTable, text, timestamp, uuid } from "drizzle-orm/pg-core";
 
-export const blogPostStatuses = ["draft", "scheduled", "published", "archived"] as const;
+export const blogPostStatuses = ["draft", "approved", "scheduled", "published", "archived"] as const;
 export type BlogPostStatus = (typeof blogPostStatuses)[number];
 
 export const blogPostSources = ["manual", "automated"] as const;

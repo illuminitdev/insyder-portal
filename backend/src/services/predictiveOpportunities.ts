@@ -2,6 +2,7 @@ import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { getDb } from "../db/client.js";
 import {
   accounts,
+  competitors,
   evidence,
   predictiveOpportunities,
   predictiveOpportunityActivities,
@@ -9,12 +10,15 @@ import {
   predictiveOpportunityRevisions,
   researchRuns,
   sources,
+  supplierRecords,
+  workspaces,
   type PredictiveFactorBreakdown,
   type PredictiveScoreBand,
   type PredictiveStage,
 } from "../db/schema/index.js";
 import { conflict, notFound, validationError } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
+import { shouldInferReplacementOpportunity } from "./competitors.js";
 
 export type EvidenceCandidate = {
   evidenceId: string;
@@ -248,6 +252,94 @@ export async function runOpportunityDetection(input: {
       isContrary: ev.isContrary,
     });
     evByAccount.set(ev.accountId, list);
+  }
+
+  // Feature 05 -> Feature 02: feed corroborated supplier events into evidence candidates
+  const supplierRows = await db
+    .select({
+      sr: supplierRecords,
+      competitorName: competitors.name,
+    })
+    .from(supplierRecords)
+    .innerJoin(competitors, eq(supplierRecords.competitorId, competitors.id))
+    .where(eq(supplierRecords.workspaceId, input.workspaceId));
+
+  const supplierByAccount = new Map<string, typeof supplierRows>();
+  for (const row of supplierRows) {
+    if (row.sr.status === "rejected" || row.sr.status === "historical_use") continue;
+    const list = supplierByAccount.get(row.sr.accountId) ?? [];
+    list.push(row);
+    supplierByAccount.set(row.sr.accountId, list);
+  }
+
+  for (const [accountId, sRows] of supplierByAccount.entries()) {
+    const existingCandidates = evByAccount.get(accountId) ?? [];
+    const hasCorroboratingEvidence =
+      existingCandidates.length > 0 || shouldInferReplacementOpportunity(sRows.map((r) => r.sr));
+    if (!hasCorroboratingEvidence) continue;
+
+    for (const { sr, competitorName } of sRows) {
+      if (!sr.sourceUrl) continue;
+      // Ensure a sources + evidence row exists so predictiveOpportunityEvidence FK is satisfied
+      await db
+        .insert(sources)
+        .values({
+          id: newId("src"),
+          tenantId: input.tenantId,
+          workspaceId: input.workspaceId,
+          canonicalUrl: sr.sourceUrl,
+          publisher: sr.sourcePublisher ?? competitorName,
+          title: `${competitorName} (${sr.evidenceType.replace(/_/g, " ")})`,
+          contentFingerprint: `supplier:${sr.id}`,
+          originId: `supplier:${sr.sourceUrl}`,
+          sourceKind: sr.evidenceType === "contract_award" ? "procurement_notice" : "third_party",
+        })
+        .onConflictDoNothing();
+
+      const [srcRow] = await db
+        .select()
+        .from(sources)
+        .where(and(eq(sources.workspaceId, input.workspaceId), eq(sources.canonicalUrl, sr.sourceUrl)))
+        .limit(1);
+      if (!srcRow) continue;
+
+      const existingEv = existingCandidates.find((c) => c.sourceId === srcRow.id);
+      if (existingEv) continue;
+
+      const evId = newId("ev");
+      const evDate = sr.createdAt;
+      await db.insert(evidence).values({
+        id: evId,
+        tenantId: input.tenantId,
+        workspaceId: input.workspaceId,
+        accountId,
+        sourceId: srcRow.id,
+        excerpt: sr.sourceExcerpt ?? `${competitorName} ${sr.evidenceType.replace(/_/g, " ")}`,
+        eventDate: evDate,
+        discoveredAt: now,
+        checkedAt: now,
+        eventType: sr.evidenceType,
+        status: "active",
+      });
+
+      existingCandidates.push({
+        evidenceId: evId,
+        sourceId: srcRow.id,
+        originKey: srcRow.originId || srcRow.contentFingerprint || srcRow.id,
+        publisher: srcRow.publisher,
+        url: srcRow.canonicalUrl,
+        title: srcRow.title,
+        excerpt: sr.sourceExcerpt,
+        sourceKind: srcRow.sourceKind,
+        eventType: sr.evidenceType,
+        eventDate: evDate,
+        status: "active",
+        stale: 0,
+        revokedAt: null,
+        isContrary: false,
+      });
+    }
+    evByAccount.set(accountId, existingCandidates);
   }
 
   let createdCount = 0;
@@ -505,7 +597,7 @@ export async function reviewPredictiveOpportunity(input: {
   workspaceId: string;
   opportunityId: string;
   actorId: string;
-  decision: "accept" | "request_research" | "dismiss";
+  decision: "accept" | "request_research" | "dismiss" | "reopen";
   reason?: string;
   ownerId?: string;
   version: number;
@@ -555,15 +647,19 @@ export async function reviewPredictiveOpportunity(input: {
       ? "accepted"
       : input.decision === "request_research"
         ? "research_requested"
-        : "dismissed";
+        : input.decision === "reopen"
+          ? "open"
+          : "dismissed";
 
   const [updated] = await db
     .update(predictiveOpportunities)
     .set({
       stage: nextStage,
       ownerId: input.ownerId !== undefined ? input.ownerId : opp.ownerId,
-      dismissedAt: input.decision === "dismiss" ? now : opp.dismissedAt,
-      dismissReason: input.decision === "dismiss" ? input.reason!.trim() : opp.dismissReason,
+      dismissedAt:
+        input.decision === "dismiss" ? now : input.decision === "reopen" ? null : opp.dismissedAt,
+      dismissReason:
+        input.decision === "dismiss" ? input.reason!.trim() : input.decision === "reopen" ? null : opp.dismissReason,
       version: sql`${predictiveOpportunities.version} + 1`,
       updatedAt: now,
     })
@@ -645,17 +741,19 @@ export async function updatePredictiveEstimate(input: {
     throw conflict("Opportunity was modified by another user. Reload and retry.");
   }
 
-  if (input.estimateAmount !== null && (!input.estimateBasis?.trim() || !input.estimateLabel)) {
+  const hasBuyingWindow = input.buyingWindow !== undefined && Boolean(input.buyingWindow?.trim());
+  if ((input.estimateAmount !== null || hasBuyingWindow) && (!input.estimateBasis?.trim() || !input.estimateLabel)) {
     throw validationError("Amount and buying window require both a basis and an estimate/confirmed label.");
   }
 
+  const hasEstimateOrWindow = input.estimateAmount !== null || hasBuyingWindow;
   const [updated] = await db
     .update(predictiveOpportunities)
     .set({
       estimateAmount: input.estimateAmount,
       estimateCurrency: input.estimateCurrency?.trim() || opp.estimateCurrency || "GBP",
-      estimateBasis: input.estimateAmount !== null ? input.estimateBasis!.trim() : null,
-      estimateLabel: input.estimateAmount !== null ? input.estimateLabel! : null,
+      estimateBasis: hasEstimateOrWindow ? input.estimateBasis!.trim() : null,
+      estimateLabel: hasEstimateOrWindow ? input.estimateLabel! : null,
       buyingWindow: input.buyingWindow !== undefined ? input.buyingWindow?.trim() || null : opp.buyingWindow,
       version: sql`${predictiveOpportunities.version} + 1`,
       updatedAt: new Date(),
@@ -665,4 +763,52 @@ export async function updatePredictiveEstimate(input: {
 
   if (!updated) throw conflict("Opportunity version conflict.");
   return updated;
+}
+
+export async function deletePredictiveOpportunity(workspaceId: string, opportunityId: string) {
+  const db = getDb();
+  const [opp] = await db
+    .select({ id: predictiveOpportunities.id })
+    .from(predictiveOpportunities)
+    .where(and(eq(predictiveOpportunities.id, opportunityId), eq(predictiveOpportunities.workspaceId, workspaceId)))
+    .limit(1);
+  if (!opp) throw notFound("Opportunity not found");
+
+  await db.delete(predictiveOpportunities).where(eq(predictiveOpportunities.id, opp.id));
+  return { ok: true };
+}
+
+/**
+ * §02.1: Daily recomputation across active workspaces with evidence or supplier signals.
+ */
+export async function runDailyOpportunityRecompute(now = new Date()) {
+  const db = getDb();
+  const activeWs = await db
+    .select({ id: workspaces.id, tenantId: workspaces.tenantId })
+    .from(workspaces)
+    .where(isNull(workspaces.deletedAt));
+
+  let processed = 0;
+  for (const ws of activeWs) {
+    const [hasEv] = await db
+      .select({ id: evidence.id })
+      .from(evidence)
+      .where(eq(evidence.workspaceId, ws.id))
+      .limit(1);
+    const [hasOpp] = await db
+      .select({ id: predictiveOpportunities.id })
+      .from(predictiveOpportunities)
+      .where(eq(predictiveOpportunities.workspaceId, ws.id))
+      .limit(1);
+    if (!hasEv && !hasOpp) continue;
+
+    await runOpportunityDetection({
+      tenantId: ws.tenantId,
+      workspaceId: ws.id,
+      userId: "system_daily_recompute",
+      now,
+    });
+    processed++;
+  }
+  return { workspacesProcessed: processed };
 }

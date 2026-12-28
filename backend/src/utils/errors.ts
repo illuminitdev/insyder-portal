@@ -14,6 +14,10 @@ export function validationError(message: string, details?: unknown) {
   return new AppError(400, message, "validation_error", details);
 }
 
+export function unprocessable(message: string, details?: unknown) {
+  return new AppError(422, message, "unprocessable_entity", details);
+}
+
 export function unauthorized(message = "Unauthorized") {
   return new AppError(401, message, "unauthorized");
 }

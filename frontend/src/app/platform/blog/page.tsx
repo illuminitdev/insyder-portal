@@ -67,6 +67,7 @@ import {
 
 const STATUS_BADGE: Record<BlogPostStatus, { tone: "default" | "blue" | "green" | "amber"; label: string }> = {
   draft: { tone: "default", label: "Draft" },
+  approved: { tone: "blue", label: "Approved" },
   scheduled: { tone: "amber", label: "Scheduled" },
   published: { tone: "green", label: "Published" },
   archived: { tone: "default", label: "Archived" },
@@ -669,6 +670,7 @@ export default function PlatformBlogPage() {
               >
                 <option value="all">All statuses</option>
                 <option value="published">Published ({postsData.counts.published})</option>
+                <option value="approved">Approved ({postsData.counts.approved ?? 0})</option>
                 <option value="scheduled">Scheduled ({postsData.counts.scheduled})</option>
                 <option value="draft">Draft ({postsData.counts.draft})</option>
                 <option value="archived">Archived ({postsData.counts.archived})</option>
@@ -722,6 +724,23 @@ export default function PlatformBlogPage() {
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
+                        {post.status === "draft" ? (
+                          <Button
+                            variant="primary"
+                            className="px-2.5 py-1.5 text-xs"
+                            onClick={async () => {
+                              try {
+                                await updateAdminBlogPost(post.id, { status: "approved" });
+                                setNotice(`Approved "${post.title}" for the next cron publish.`);
+                                await loadPosts();
+                              } catch (err) {
+                                setError(err instanceof Error ? err.message : "Could not approve post");
+                              }
+                            }}
+                          >
+                            <Check size={13} /> Approve for Cron
+                          </Button>
+                        ) : null}
                         {post.status === "published" ? (
                           <a
                             href={`${marketingBase}/blog/${encodeURIComponent(post.slug)}`}
@@ -1995,6 +2014,7 @@ export default function PlatformBlogPage() {
                 className="h-9 w-full rounded-lg border border-[var(--line)] bg-white px-3 text-sm text-[var(--foreground)]"
               >
                 <option value="draft">Draft</option>
+                <option value="approved">Approved (publish on next cron)</option>
                 <option value="scheduled">Scheduled</option>
                 <option value="published">Published</option>
                 <option value="archived">Archived</option>
