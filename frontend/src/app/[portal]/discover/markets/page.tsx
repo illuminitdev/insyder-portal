@@ -35,6 +35,7 @@ import {
   previewCsvImport,
   previewMarket,
   researchMarketAccounts,
+  resolveMarketSubsidiary,
   sendMarketAccountsToMonitor,
   updateMarket,
   type CsvImportRowInput,
@@ -51,16 +52,33 @@ function parseCsvText(raw: string): CsvImportRowInput[] {
     .map((l) => l.trim())
     .filter(Boolean);
   if (lines.length === 0) return [];
+  const headerParts = lines[0]!.split(",").map((p) => p.trim().replace(/^"|"$/g, "").toLowerCase());
+  const hasHeader = headerParts.some((h) => /company|name|account_?id|domain/.test(h));
+  const startIdx = hasHeader ? 1 : 0;
+
+  const findCol = (patterns: RegExp[], fallback: number) => {
+    if (!hasHeader) return fallback;
+    const idx = headerParts.findIndex((h) => patterns.some((p) => p.test(h)));
+    return idx >= 0 ? idx : -1;
+  };
+
+  const accountIdIdx = hasHeader ? findCol([/^account_?id$/], -1) : -1;
+  const companyIdx = findCol([/^company/, /^name$/], 0);
+  const domainIdx = findCol([/^domain/, /^website/], 1);
+  const countryIdx = findCol([/^country/, /^region/], 2);
+  const industryIdx = findCol([/^industry/], 3);
+  const sizeIdx = findCol([/^size/], 4);
+
   const rows: CsvImportRowInput[] = [];
-  const startIdx = /company|name/i.test(lines[0]!) ? 1 : 0;
   for (let i = startIdx; i < lines.length; i++) {
     const parts = lines[i]!.split(",").map((p) => p.trim().replace(/^"|"$/g, ""));
     rows.push({
-      company: parts[0] ?? "",
-      domain: parts[1] || null,
-      country: parts[2] || null,
-      industry: parts[3] || null,
-      sizeBand: parts[4] || null,
+      accountId: accountIdIdx >= 0 ? parts[accountIdIdx] || null : null,
+      company: companyIdx >= 0 ? parts[companyIdx] ?? "" : "",
+      domain: domainIdx >= 0 ? parts[domainIdx] || null : null,
+      country: countryIdx >= 0 ? parts[countryIdx] || null : null,
+      industry: industryIdx >= 0 ? parts[industryIdx] || null : null,
+      sizeBand: sizeIdx >= 0 ? parts[sizeIdx] || null : null,
     });
   }
   return rows;
@@ -493,8 +511,8 @@ export default function MarketIntelligenceMapPage() {
                       {marketView.annualPotential.minTotal.toLocaleString()}–
                       {marketView.annualPotential.maxTotal.toLocaleString()}
                     </p>
-                    <p className="text-[10px] text-[var(--muted)]">
-                      As of {formatDate(marketView.annualPotential.asOfDate)}
+                    <p className="text-[10px] text-[var(--muted)]" title={marketView.annualPotential.assumptions}>
+                      {marketView.annualPotential.assumptions} · As of {formatDate(marketView.annualPotential.asOfDate)}
                     </p>
                   </>
                 ) : (
@@ -538,13 +556,16 @@ export default function MarketIntelligenceMapPage() {
                   selectedTerritories={filters.territories ?? []}
                   maxRegionCount={maxRegionCount}
                   onToggleTerritory={(region) => toggleFilter("territories", region)}
-                  onClearTerritories={() =>
-                    setFilters((prev) => {
-                      const next = { ...prev };
-                      delete next.territories;
-                      return next;
-                    })
-                  }
+                  onClearTerritories={() => {
+                    if (!selectedMarketId) return;
+                    const nextFilters: MarketFilterState = { ...filters };
+                    delete nextFilters.territories;
+                    setFilters(nextFilters);
+                    if (typeof window !== "undefined") {
+                      window.localStorage.setItem(`market_filters_${selectedMarketId}`, JSON.stringify(nextFilters));
+                    }
+                    void loadMarketDetail(selectedMarketId, nextFilters);
+                  }}
                   onSelectAccount={(accountId) =>
                     setSelectedAccounts((prev) => {
                       const next = new Set(prev);
@@ -671,7 +692,10 @@ export default function MarketIntelligenceMapPage() {
                       {cs}
                     </button>
                   ))}
-                  {[...new Set(marketView.rows.map((r) => r.growthSignal).filter((g): g is string => Boolean(g)))].map(
+                  {(
+                    marketView.filterOptions?.growthSignals ??
+                    [...new Set(marketView.rows.map((r) => r.growthSignal).filter((g): g is string => Boolean(g)))]
+                  ).map(
                     (g) => (
                       <button
                         key={`gr-${g}`}
@@ -690,7 +714,7 @@ export default function MarketIntelligenceMapPage() {
                   {[
                     ...new Set([
                       ...(marketView.market.reviewedCriteria.technologies ?? []),
-                      ...marketView.rows.flatMap((r) => r.technologies),
+                      ...(marketView.filterOptions?.technologies ?? marketView.rows.flatMap((r) => r.technologies)),
                     ]),
                   ].map((tech) => (
                     <button
@@ -706,7 +730,10 @@ export default function MarketIntelligenceMapPage() {
                       Tech: {tech}
                     </button>
                   ))}
-                  {[...new Set(marketView.rows.map((r) => r.incumbentName).filter((inc): inc is string => Boolean(inc)))].map(
+                  {(
+                    marketView.filterOptions?.incumbents ??
+                    [...new Set(marketView.rows.map((r) => r.incumbentName).filter((inc): inc is string => Boolean(inc)))]
+                  ).map(
                     (inc) => (
                       <button
                         key={`inc-${inc}`}
@@ -854,6 +881,9 @@ export default function MarketIntelligenceMapPage() {
                               {row.customerStatus !== "prospect" ? (
                                 <Badge tone="default">{row.customerStatus}</Badge>
                               ) : null}
+                              {row.membershipStatus === "pending_review" ? (
+                                <Badge tone="amber">Pending subsidiary review</Badge>
+                              ) : null}
                               <span className="text-xs text-[var(--muted)]">
                                 {row.country ?? "Unknown location"}
                               </span>
@@ -864,10 +894,34 @@ export default function MarketIntelligenceMapPage() {
                             </p>
                           </div>
                         </div>
-                        <div className="text-right text-xs text-[var(--muted)]">
+                        <div className="flex flex-col items-end gap-1.5 text-right text-xs text-[var(--muted)]">
+                          {row.membershipStatus === "pending_review" && workspaceId ? (
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await resolveMarketSubsidiary(workspaceId, marketView.market.id, row.accountId, "approve");
+                                  await loadMarketDetail(marketView.market.id, filters, marketView.page);
+                                }}
+                                className="rounded bg-emerald-700 px-2 py-0.5 text-[11px] font-medium text-white hover:bg-emerald-800"
+                              >
+                                Approve
+                              </button>
+                              <button
+                                type="button"
+                                onClick={async () => {
+                                  await resolveMarketSubsidiary(workspaceId, marketView.market.id, row.accountId, "reject");
+                                  await loadMarketDetail(marketView.market.id, filters, marketView.page);
+                                }}
+                                className="rounded border border-[var(--line)] bg-white px-2 py-0.5 text-[11px] font-medium text-[var(--foreground)] hover:bg-slate-50"
+                              >
+                                Exclude
+                              </button>
+                            </div>
+                          ) : null}
                           {row.sourceFreshness ? <div>Updated {formatDate(row.sourceFreshness)}</div> : null}
                           {row.lastEventAt ? <div>Last event {formatDate(row.lastEventAt)}</div> : null}
-                          {row.ownerUserId ? <div>Owner: {row.ownerUserId}</div> : null}
+                          {row.ownerUserId ? <div>Owner: {row.ownerName ?? row.ownerUserId}</div> : null}
                         </div>
                       </div>
                     );
@@ -958,6 +1012,16 @@ export default function MarketIntelligenceMapPage() {
 
             {criteria && previewToken ? (
               <form onSubmit={handleCreateMarket} className="space-y-3 border-t border-[var(--line)] pt-3">
+                <label className="block space-y-1 text-xs font-medium text-[var(--muted)]">
+                  Offer (editable) *
+                  <input
+                    type="text"
+                    required
+                    value={criteria.offer}
+                    onChange={(e) => setCriteria({ ...criteria, offer: e.target.value })}
+                    className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-sm text-[var(--foreground)]"
+                  />
+                </label>
                 <div className="grid gap-3 md:grid-cols-2">
                   <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
                     Market Name *

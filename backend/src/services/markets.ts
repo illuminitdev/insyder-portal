@@ -4,6 +4,8 @@ import { getEnv, isExaConfigured } from "../config/env.js";
 import { getDb } from "../db/client.js";
 import {
   accounts,
+  activities,
+  emailMessages,
   marketAccounts,
   marketPreviews,
   markets,
@@ -11,10 +13,11 @@ import {
   opportunities,
   researchRuns,
   tasks,
+  users,
   type MarketCriteria,
   type MarketFilterState,
 } from "../db/schema/index.js";
-import { conflict, notFound, validationError } from "../utils/errors.js";
+import { conflict, notFound, unprocessable } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
 import { companyDomain, normalizeCountry, normalizeWebsite } from "../utils/normalize.js";
 import { reconcileUsage, refundResearchBudget, reserveResearchBudget } from "./budget.js";
@@ -24,6 +27,7 @@ import { activeSuppressionSet } from "./suppressions.js";
 import { getBoss, JOB_MARKET_CREATE, wakeWorkers } from "../jobs/queue.js";
 
 export type CsvImportRowInput = {
+  accountId?: string | null;
   company: string;
   domain?: string | null;
   country?: string | null;
@@ -191,7 +195,7 @@ export async function previewMarket(input: {
   const website = normalizeWebsite(input.website ?? null);
   const offerText = (input.offerText ?? "").trim() || (website ? `Offer from ${website}` : "");
   if (!offerText) {
-    throw validationError("Provide either a website URL or an offer description.");
+    throw unprocessable("Provide either a website URL or an offer description.");
   }
 
   const ai = await suggestCriteriaWithExa(offerText, website);
@@ -256,10 +260,12 @@ export async function previewCsvImport(workspaceId: string, rows: CsvImportRowIn
     .from(accounts)
     .where(eq(accounts.workspaceId, workspaceId));
 
+  const byId = new Map(existing.map((a) => [a.id, a]));
   const byDomain = new Map(existing.filter((a) => a.domain).map((a) => [a.domain!.toLowerCase(), a]));
   const byName = new Map(existing.map((a) => [a.name.trim().toLowerCase(), a]));
   const suppressed = await activeSuppressionSet(workspaceId);
 
+  const seenIds = new Set<string>();
   const seenDomains = new Set<string>();
   const seenNames = new Set<string>();
   const additions: CsvPreviewResult["additions"] = [];
@@ -270,7 +276,8 @@ export async function previewCsvImport(workspaceId: string, rows: CsvImportRowIn
 
   rows.forEach((raw, idx) => {
     const company = (raw.company ?? "").trim();
-    if (!company) {
+    const rawAccountId = (raw.accountId ?? "").trim() || null;
+    if (!company && !rawAccountId) {
       rowErrors.push({ row: idx + 1, company: "", message: "Missing company name" });
       return;
     }
@@ -290,22 +297,29 @@ export async function previewCsvImport(workspaceId: string, rows: CsvImportRowIn
       return;
     }
 
+    const matchedById = rawAccountId ? byId.get(rawAccountId) : undefined;
     const matchedByDomain = dom ? byDomain.get(dom) : undefined;
-    const matchedByName = byName.get(company.toLowerCase());
-    const matched = matchedByDomain ?? matchedByName;
+    const matchedByName = company ? byName.get(company.toLowerCase()) : undefined;
+    const matched = matchedById ?? matchedByDomain ?? matchedByName;
+    const resolvedCompany = company || matched?.name || "";
+
+    if (!resolvedCompany) {
+      rowErrors.push({ row: idx + 1, company: "", message: "Missing company name" });
+      return;
+    }
 
     if (matched && (matched.customerStatus !== "prospect" || matched.archivedAt || matched.deletedAt)) {
       exclusions.push({
-        company,
+        company: resolvedCompany,
         domain: dom,
         reason: matched.customerStatus !== "prospect" ? `Excluded (${matched.customerStatus})` : "Archived/deleted",
       });
       return;
     }
 
-    if (matchedByName && dom && matchedByName.domain && matchedByName.domain !== dom) {
+    if (!matchedById && !matchedByDomain && matchedByName && dom && matchedByName.domain && matchedByName.domain !== dom) {
       ambiguousSubsidiaries.push({
-        company,
+        company: resolvedCompany,
         domain: dom,
         country,
         reason: `Name matches "${matchedByName.name}" (${matchedByName.domain}) with a different domain`,
@@ -313,18 +327,23 @@ export async function previewCsvImport(workspaceId: string, rows: CsvImportRowIn
       return;
     }
 
-    const dedupeKey = dom ?? company.toLowerCase();
-    if ((dom && seenDomains.has(dom)) || (!dom && seenNames.has(dedupeKey))) {
-      duplicates.push({ company, domain: dom, reason: "Duplicate row in upload" });
+    const dedupeKey = matched?.id ?? dom ?? resolvedCompany.toLowerCase();
+    if (
+      (matched?.id && seenIds.has(matched.id)) ||
+      (dom && seenDomains.has(dom)) ||
+      (!matched?.id && !dom && seenNames.has(dedupeKey))
+    ) {
+      duplicates.push({ company: resolvedCompany, domain: dom, reason: "Duplicate row in upload" });
       return;
     }
+    if (matched?.id) seenIds.add(matched.id);
     if (dom) seenDomains.add(dom);
-    else seenNames.add(dedupeKey);
+    else if (!matched?.id) seenNames.add(dedupeKey);
 
     additions.push({
-      company,
-      domain: dom,
-      country,
+      company: resolvedCompany,
+      domain: dom ?? matched?.domain ?? null,
+      country: country ?? matched?.country ?? null,
       existingAccountId: matched?.id ?? null,
     });
   });
@@ -450,6 +469,16 @@ export async function executeMarketCreation(input: MarketCreationJobData) {
       }
     }
 
+    const pendingSubsidiaryAccountIds = new Set<string>();
+    const approvedDomainSet = new Set(
+      (input.approvedSubsidiaries ?? [])
+        .map((s) => companyDomain(s.domain ?? null))
+        .filter((d): d is string => Boolean(d)),
+    );
+    const approvedNameSet = new Set(
+      (input.approvedSubsidiaries ?? []).map((s) => s.company.trim().toLowerCase()),
+    );
+
     if (input.csvRows && input.csvRows.length > 0) {
       const previewRes = await previewCsvImport(workspaceId, input.csvRows);
       for (const row of previewRes.additions) {
@@ -473,6 +502,36 @@ export async function executeMarketCreation(input: MarketCreationJobData) {
           byName.set(row.company.toLowerCase(), newAcc as typeof existingWorkspaceAccounts[number]);
         }
         candidateAccountIds.add(accId);
+      }
+
+      // Queue unapproved ambiguous subsidiaries for manual review (§01.1)
+      for (const sub of previewRes.ambiguousSubsidiaries) {
+        const subDom = companyDomain(sub.domain ?? null);
+        const isApproved =
+          (subDom && approvedDomainSet.has(subDom)) ||
+          approvedNameSet.has(sub.company.trim().toLowerCase());
+        if (isApproved) continue;
+
+        let accId = subDom ? byDomain.get(subDom)?.id : undefined;
+        if (!accId) {
+          accId = newId();
+          const newAcc = {
+            id: accId,
+            tenantId,
+            workspaceId,
+            name: sub.company.trim(),
+            domain: subDom,
+            country: sub.country,
+            source: "market_map",
+            customerStatus: "prospect",
+            createdAt: now,
+            updatedAt: now,
+          };
+          await db.insert(accounts).values(newAcc);
+          if (subDom) byDomain.set(subDom, newAcc as typeof existingWorkspaceAccounts[number]);
+        }
+        candidateAccountIds.add(accId);
+        pendingSubsidiaryAccountIds.add(accId);
       }
     }
 
@@ -541,7 +600,13 @@ export async function executeMarketCreation(input: MarketCreationJobData) {
 
       for (const acc of accRows) {
         const fit = evaluateFit(acc, reviewedCriteria);
-        const status = acc.customerStatus !== "prospect" ? "excluded" : "eligible";
+        const isPendingSub = pendingSubsidiaryAccountIds.has(acc.id);
+        const status =
+          acc.customerStatus !== "prospect"
+            ? "excluded"
+            : isPendingSub
+              ? "pending_review"
+              : "eligible";
         await db
           .insert(marketAccounts)
           .values({
@@ -553,6 +618,7 @@ export async function executeMarketCreation(input: MarketCreationJobData) {
             fitIndustry: fit.fitIndustry,
             fitSize: fit.fitSize,
             fitReasonsJson: fit.reasons,
+            isAmbiguousSubsidiary: isPendingSub,
             status,
           })
           .onConflictDoNothing();
@@ -607,10 +673,10 @@ export async function createMarket(input: {
   csvRows?: CsvImportRowInput[];
   approvedSubsidiaries?: CsvImportRowInput[];
 }) {
-  if (!input.reviewedCriteria.offer.trim()) throw validationError("Offer is required.");
-  if (!input.reviewedCriteria.countries.length) throw validationError("At least one geography is required.");
-  if (!input.reviewedCriteria.industries.length) throw validationError("At least one industry is required.");
-  if (!input.reviewedCriteria.sizeBands.length) throw validationError("At least one size band is required.");
+  if (!input.reviewedCriteria.offer.trim()) throw unprocessable("Offer is required.");
+  if (!input.reviewedCriteria.countries.length) throw unprocessable("At least one geography is required.");
+  if (!input.reviewedCriteria.industries.length) throw unprocessable("At least one industry is required.");
+  if (!input.reviewedCriteria.sizeBands.length) throw unprocessable("At least one size band is required.");
 
   const db = getDb();
   const [preview] = await db
@@ -620,7 +686,7 @@ export async function createMarket(input: {
     .limit(1);
 
   if (!preview) throw notFound("Preview token not found.");
-  if (preview.expiresAt.getTime() < Date.now()) throw validationError("Preview token has expired.");
+  if (preview.expiresAt.getTime() < Date.now()) throw unprocessable("Preview token has expired.");
 
   const reservedUnits = Math.min(input.costCeiling, Math.max(1, preview.estimatedUnits));
   await reserveResearchBudget(input.tenantId, reservedUnits);
@@ -696,6 +762,7 @@ export type MarketAccountViewRow = {
   growthSignal: string | null;
   customerStatus: string;
   ownerUserId: string | null;
+  ownerName?: string | null;
   fitIndustry: boolean;
   fitSize: boolean;
   highFit: boolean;
@@ -707,6 +774,7 @@ export type MarketAccountViewRow = {
   sourceFreshness: string | null;
   lastEventAt: string | null;
   membershipStatus: string;
+  isAmbiguousSubsidiary?: boolean;
 };
 
 /**
@@ -776,7 +844,7 @@ export function computeMarketMapView(input: {
     knownAccounts++;
     if (r.highFit) {
       highFitCount++;
-      if (r.untouched) untouchedHighFitCount++;
+      if (r.untouched && r.customerStatus === "prospect") untouchedHighFitCount++;
     }
     if (r.monitored) monitoredCount++;
     if (r.activeHypothesis) activeHypothesesCount++;
@@ -784,6 +852,24 @@ export function computeMarketMapView(input: {
       eligibleCount++;
     }
   }
+
+  const filterOptions = {
+    growthSignals: Array.from(
+      new Set(input.allRows.map((r) => r.growthSignal).filter((g): g is string => Boolean(g))),
+    ).sort(),
+    technologies: Array.from(
+      new Set(input.allRows.flatMap((r) => r.technologies).filter((t) => Boolean(t))),
+    ).sort(),
+    incumbents: Array.from(
+      new Set(input.allRows.map((r) => r.incumbentName).filter((inc): inc is string => Boolean(inc))),
+    ).sort(),
+    industries: Array.from(
+      new Set(input.allRows.map((r) => r.industry).filter((ind): ind is string => Boolean(ind))),
+    ).sort(),
+    sizeBands: Array.from(
+      new Set(input.allRows.map((r) => r.sizeBand).filter((sz): sz is string => Boolean(sz))),
+    ).sort(),
+  };
 
   const regionalTotals = Array.from(regionMap.entries())
     .map(([region, count]) => ({ region, count }))
@@ -819,6 +905,7 @@ export function computeMarketMapView(input: {
       activeHypotheses: activeHypothesesCount,
       untouchedHighFit: untouchedHighFitCount,
     },
+    filterOptions,
     annualPotential,
   };
 }
@@ -863,7 +950,10 @@ export async function getMarketAccounts(
     );
 
   const accountIds = joined.map((j) => j.acc.id);
-  const [monitoredSet, oppSet, taskSet] = await Promise.all([
+  const ownerIds = Array.from(
+    new Set(joined.map((j) => j.acc.ownerUserId).filter((id): id is string => Boolean(id))),
+  );
+  const [monitoredSet, oppSet, touchedSet, ownerMap] = await Promise.all([
     accountIds.length
       ? db
           .select({ recipeJson: monitors.recipeJson })
@@ -894,12 +984,40 @@ export async function getMarketAccounts(
           .then((r) => new Set(r.map((x) => x.accountId)))
       : Promise.resolve(new Set<string>()),
     accountIds.length
-      ? db
-          .select({ accountId: tasks.accountId })
-          .from(tasks)
-          .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.accountId, accountIds)))
-          .then((r) => new Set(r.map((x) => x.accountId)))
+      ? Promise.all([
+          db
+            .select({ accountId: tasks.accountId })
+            .from(tasks)
+            .where(and(eq(tasks.workspaceId, workspaceId), inArray(tasks.accountId, accountIds))),
+          db
+            .select({ accountId: activities.accountId })
+            .from(activities)
+            .where(and(eq(activities.workspaceId, workspaceId), inArray(activities.accountId, accountIds))),
+          db
+            .select({ accountId: emailMessages.accountId })
+            .from(emailMessages)
+            .where(
+              and(
+                eq(emailMessages.workspaceId, workspaceId),
+                eq(emailMessages.direction, "out"),
+                inArray(emailMessages.accountId, accountIds),
+              ),
+            ),
+        ]).then(([tRows, aRows, eRows]) => {
+          const set = new Set<string>();
+          for (const r of tRows) if (r.accountId) set.add(r.accountId);
+          for (const r of aRows) if (r.accountId) set.add(r.accountId);
+          for (const r of eRows) if (r.accountId) set.add(r.accountId);
+          return set;
+        })
       : Promise.resolve(new Set<string>()),
+    ownerIds.length
+      ? db
+          .select({ id: users.id, name: users.name })
+          .from(users)
+          .where(inArray(users.id, ownerIds))
+          .then((rows) => new Map(rows.map((u) => [u.id, u.name])))
+      : Promise.resolve(new Map<string, string>()),
   ]);
 
   const allRows: MarketAccountViewRow[] = joined.map(({ ma, acc }) => ({
@@ -913,6 +1031,7 @@ export async function getMarketAccounts(
     growthSignal: acc.growthSignal,
     customerStatus: acc.customerStatus,
     ownerUserId: acc.ownerUserId,
+    ownerName: acc.ownerUserId ? ownerMap.get(acc.ownerUserId) ?? null : null,
     fitIndustry: ma.fitIndustry,
     fitSize: ma.fitSize,
     highFit: ma.fitIndustry && ma.fitSize,
@@ -920,10 +1039,11 @@ export async function getMarketAccounts(
     incumbentName: ma.incumbentName,
     monitored: monitoredSet.has(acc.id),
     activeHypothesis: oppSet.has(acc.id),
-    untouched: !taskSet.has(acc.id),
+    untouched: !touchedSet.has(acc.id),
     sourceFreshness: acc.updatedAt.toISOString(),
     lastEventAt: acc.whyNowAt?.toISOString() ?? null,
     membershipStatus: ma.status,
+    isAmbiguousSubsidiary: ma.isAmbiguousSubsidiary,
   }));
 
   const snapshotTime = (market.lastSnapshotAt ?? market.updatedAt).toISOString();
@@ -963,6 +1083,7 @@ export async function getMarketAccounts(
     regionalTotals: computed.regionalTotals,
     unknownCount: computed.unknownCount,
     coverage: computed.coverage,
+    filterOptions: computed.filterOptions,
     annualPotential: computed.annualPotential,
     snapshotTime,
   };
@@ -1055,7 +1176,7 @@ export async function sendMarketAccountsToMonitor(input: {
     .map((r) => r.acc.id);
 
   if (eligibleIds.length === 0) {
-    throw validationError("No eligible prospect accounts selected (customers and blocked accounts are excluded).");
+    throw unprocessable("No eligible prospect accounts selected (customers and blocked accounts are excluded).");
   }
 
   // Promote market_map accounts into the Accounts section when sent to Monitor
@@ -1115,7 +1236,7 @@ export async function researchMarketAccounts(input: {
       !r.acc.deletedAt,
   );
   if (eligible.length === 0) {
-    throw validationError("No eligible prospect accounts selected (customers and blocked accounts are excluded).");
+    throw unprocessable("No eligible prospect accounts selected (customers and blocked accounts are excluded).");
   }
 
   const targetAccounts = eligible.slice(0, 10);
@@ -1237,4 +1358,102 @@ export async function researchMarketAccounts(input: {
       .catch(() => undefined);
     throw err;
   }
+}
+
+/**
+ * Resolves a queued ambiguous subsidiary in a Market Map (`pending_review` -> `eligible` or `excluded`).
+ */
+export async function resolveMarketSubsidiary(input: {
+  workspaceId: string;
+  marketId: string;
+  accountId: string;
+  decision: "approve" | "reject";
+}) {
+  const db = getDb();
+  const [existing] = await db
+    .select()
+    .from(marketAccounts)
+    .where(
+      and(
+        eq(marketAccounts.workspaceId, input.workspaceId),
+        eq(marketAccounts.marketId, input.marketId),
+        eq(marketAccounts.accountId, input.accountId),
+      ),
+    )
+    .limit(1);
+
+  if (!existing) throw notFound("Market account membership not found");
+
+  const nextStatus = input.decision === "approve" ? "eligible" : "excluded";
+  await db
+    .update(marketAccounts)
+    .set({
+      status: nextStatus,
+      isAmbiguousSubsidiary: false,
+    })
+    .where(eq(marketAccounts.id, existing.id));
+
+  return {
+    marketId: input.marketId,
+    accountId: input.accountId,
+    status: nextStatus,
+  };
+}
+
+/**
+ * Refreshes markets configured with `refreshSchedule` ("daily" | "weekly") against current workspace accounts.
+ */
+export async function runScheduledMarketRefreshes(now = new Date()): Promise<{ marketsRefreshed: number }> {
+  const db = getDb();
+  const allMarkets = await db
+    .select()
+    .from(markets)
+    .where(inArray(markets.refreshSchedule, ["daily", "weekly"]));
+
+  let marketsRefreshed = 0;
+  for (const market of allMarkets) {
+    const lastMs = market.lastSnapshotAt?.getTime() ?? 0;
+    const minAgeMs = market.refreshSchedule === "daily" ? 23 * 3600_000 : 6.9 * 86_400_000;
+    if (lastMs && now.getTime() - lastMs < minAgeMs) continue;
+
+    const wsAccounts = await db
+      .select()
+      .from(accounts)
+      .where(
+        and(
+          eq(accounts.workspaceId, market.workspaceId),
+          isNull(accounts.archivedAt),
+          isNull(accounts.deletedAt),
+        ),
+      );
+
+    for (const acc of wsAccounts) {
+      const fit = evaluateFit(acc, market.reviewedCriteriaJson);
+      if (fit.fitIndustry || fit.fitSize || (acc.country && market.reviewedCriteriaJson.countries.includes(acc.country))) {
+        const status = acc.customerStatus !== "prospect" ? "excluded" : "eligible";
+        await db
+          .insert(marketAccounts)
+          .values({
+            id: newId(),
+            tenantId: market.tenantId,
+            workspaceId: market.workspaceId,
+            marketId: market.id,
+            accountId: acc.id,
+            fitIndustry: fit.fitIndustry,
+            fitSize: fit.fitSize,
+            fitReasonsJson: fit.reasons,
+            status,
+          })
+          .onConflictDoNothing();
+      }
+    }
+
+    await db
+      .update(markets)
+      .set({ lastSnapshotAt: now, updatedAt: now })
+      .where(eq(markets.id, market.id));
+    marketsRefreshed++;
+  }
+
+  return { marketsRefreshed };
 }

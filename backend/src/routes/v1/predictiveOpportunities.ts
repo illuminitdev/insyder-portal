@@ -11,8 +11,19 @@ import {
   runOpportunityDetection,
   updatePredictiveEstimate,
 } from "../../services/predictiveOpportunities.js";
-import { validationError } from "../../utils/errors.js";
+import { unprocessable, validationError } from "../../utils/errors.js";
 import { runIdempotent } from "../../utils/idempotency.js";
+
+function parseField<S extends z.ZodTypeAny>(schema: S, data: unknown): z.output<S> {
+  const res = schema.safeParse(data);
+  if (!res.success) {
+    throw unprocessable(
+      res.error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; "),
+      { issues: res.error.issues.map((i) => ({ path: i.path, message: i.message })) },
+    );
+  }
+  return res.data as z.output<S>;
+}
 
 function resolveWorkspaceId(req: FastifyRequest, explicit?: string): string {
   const headerWs = typeof req.headers["x-workspace-id"] === "string" ? req.headers["x-workspace-id"].trim() : "";
@@ -53,8 +64,8 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
   });
 
   app.post("/v1/opportunities/detect", { preHandler: authenticateRequired }, async (req, reply) => {
-    const body = z
-      .object({
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         playbook: z
           .object({
@@ -66,8 +77,9 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
             targetSizeBands: z.array(z.string().trim()).optional(),
           })
           .optional(),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
@@ -98,15 +110,16 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
 
   app.post("/v1/opportunities/:id/reviews", { preHandler: authenticateRequired }, async (req, reply) => {
     const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
-    const body = z
-      .object({
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         decision: z.enum(["accept", "request_research", "dismiss", "reopen"]),
         reason: z.string().trim().max(500).optional(),
         ownerId: z.string().trim().optional(),
         version: z.coerce.number().int().min(1),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
@@ -140,13 +153,14 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
 
   app.post("/v1/opportunities/:id/activities", { preHandler: authenticateRequired }, async (req, reply) => {
     const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
-    const body = z
-      .object({
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         kind: z.enum(["meeting", "buyer_confirmation", "won", "lost"]),
         note: z.string().trim().max(1000).optional(),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
@@ -176,8 +190,8 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
 
   app.patch("/v1/opportunities/:id/estimate", { preHandler: authenticateRequired }, async (req) => {
     const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
-    const body = z
-      .object({
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         version: z.coerce.number().int().min(1),
         estimateAmount: z.number().int().nonnegative().nullable(),
@@ -185,8 +199,9 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
         estimateBasis: z.string().trim().max(300).nullable().optional(),
         estimateLabel: z.enum(["estimate", "confirmed"]).nullable().optional(),
         buyingWindow: z.string().trim().max(120).nullable().optional(),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);

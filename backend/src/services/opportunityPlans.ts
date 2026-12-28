@@ -5,6 +5,7 @@ import { getEnv } from "../config/env.js";
 import { getDb } from "../db/client.js";
 import {
   accounts,
+  activities,
   committeeMembers,
   committeeRoles,
   competitors,
@@ -26,7 +27,7 @@ import {
   type PlanClaim,
   type PlanSourceSnapshot,
 } from "../db/schema/index.js";
-import { conflict, notFound, validationError } from "../utils/errors.js";
+import { conflict, notFound, unprocessable } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
 import { reconcileUsage, refundResearchBudget, reserveResearchBudget } from "./budget.js";
 import { filterSuppressedContacts } from "./buyingCommittee.js";
@@ -187,6 +188,33 @@ export function computePlanStaleness(input: {
   }
 
   return reasons;
+}
+
+export type PlanSectionKey = "whyNow" | "whoToApproach" | "whatToOffer" | "conversation" | "plan30Day";
+
+/**
+ * Identifies which specific plan sections are affected by withdrawn/stale evidence or changed inputs (§03.2).
+ */
+export function computeStaleSections(input: {
+  sections: OpportunityPlanSections;
+  activeEvidenceIds: Set<string>;
+  staleReasons: string[];
+}): PlanSectionKey[] {
+  const affected = new Set<PlanSectionKey>();
+  const hasWithdrawn = (claims: PlanClaim[]) =>
+    claims.some((c) => c.evidenceIds.some((id) => id.trim() && !input.activeEvidenceIds.has(id.trim())));
+
+  if (hasWithdrawn(input.sections.whyNow.claims)) affected.add("whyNow");
+  if (hasWithdrawn(input.sections.whoToApproach.claims)) affected.add("whoToApproach");
+  if (hasWithdrawn(input.sections.whatToOffer.claims)) affected.add("whatToOffer");
+
+  for (const r of input.staleReasons) {
+    const lower = r.toLowerCase();
+    if (lower.includes("new active evidence")) affected.add("whyNow");
+    if (lower.includes("contacts") || lower.includes("buying committee")) affected.add("whoToApproach");
+    if (lower.includes("offer") || lower.includes("supplier")) affected.add("whatToOffer");
+  }
+  return Array.from(affected);
 }
 
 function addDaysIso(base: Date, days: number): string {
@@ -794,8 +822,20 @@ async function loadOpportunityContext(workspaceId: string, opportunityId: string
     .sort()
     .join("|");
 
-  // Permitted account summary/notes on the account
-  const permittedNotes = acc.companySummary ? [acc.companySummary] : [];
+  // Permitted account summary & recent activity notes on the account
+  const activityNotesRows = await db
+    .select({ note: activities.note, kind: activities.kind, createdAt: activities.createdAt })
+    .from(activities)
+    .where(and(eq(activities.workspaceId, workspaceId), eq(activities.accountId, opp.accountId)))
+    .orderBy(desc(activities.createdAt))
+    .limit(5);
+
+  const permittedNotes = [
+    ...(acc.companySummary ? [acc.companySummary] : []),
+    ...activityNotesRows
+      .filter((a) => Boolean(a.note && a.note.trim()))
+      .map((a) => `${a.kind} (${a.createdAt.toISOString().slice(0, 10)}): ${a.note!.trim()}`),
+  ];
 
   const [offerRow] = await db
     .select()
@@ -886,6 +926,7 @@ export async function getOpportunityPlan(workspaceId: string, opportunityId: str
       currentRevision: null,
       revisions: [],
       staleReasons: [] as string[],
+      staleSections: [] as PlanSectionKey[],
       evidenceList: ctx.activeEvidence.map((e) => ({
         id: e.id,
         title: e.title,
@@ -917,6 +958,14 @@ export async function getOpportunityPlan(workspaceId: string, opportunityId: str
     currentSupplierFingerprint: ctx.supplierFingerprint,
   });
 
+  const staleSections = currentRevision
+    ? computeStaleSections({
+        sections: currentRevision.sectionsJson,
+        activeEvidenceIds: activeSet,
+        staleReasons,
+      })
+    : ([] as PlanSectionKey[]);
+
   if (staleReasons.length > 0 && plan.status !== "stale") {
     await db
       .update(opportunityPlans)
@@ -940,6 +989,7 @@ export async function getOpportunityPlan(workspaceId: string, opportunityId: str
     currentRevision,
     revisions,
     staleReasons,
+    staleSections,
     evidenceList: ctx.activeEvidence.map((e) => ({
       id: e.id,
       title: e.title,
@@ -954,10 +1004,10 @@ export async function generateOpportunityPlan(
   workspaceId: string,
   opportunityId: string,
   actorId: string,
-  input: { confirmCost: boolean; instruction?: string },
+  input: { confirmCost: boolean; instruction?: string; preserveUserEdits?: boolean },
 ) {
   if (!input.confirmCost) {
-    throw validationError("Cost confirmation (confirmCost: true) is required before generating a plan.");
+    throw unprocessable("Cost confirmation (confirmCost: true) is required before generating a plan.");
   }
 
   const ctx = await loadOpportunityContext(workspaceId, opportunityId);
@@ -1021,12 +1071,24 @@ export async function generateOpportunityPlan(
 
     if (existing) {
       const prevRevs = await db
-        .select({ revisionNumber: opportunityPlanRevisions.revisionNumber })
+        .select({
+          id: opportunityPlanRevisions.id,
+          revisionNumber: opportunityPlanRevisions.revisionNumber,
+          userEdited: opportunityPlanRevisions.userEdited,
+          sectionsJson: opportunityPlanRevisions.sectionsJson,
+        })
         .from(opportunityPlanRevisions)
         .where(eq(opportunityPlanRevisions.planId, existing.id))
         .orderBy(desc(opportunityPlanRevisions.revisionNumber))
-        .limit(1);
+        .limit(5);
       nextRevNum = (prevRevs[0]?.revisionNumber ?? 0) + 1;
+
+      // Preserve user edits on the active revision if requested (§03.2)
+      const currentRev = prevRevs.find((r) => r.id === existing.currentRevisionId) ?? prevRevs[0];
+      if (input.preserveUserEdits && currentRev?.userEdited) {
+        sections.conversation = currentRev.sectionsJson.conversation;
+        sections.plan30Day = currentRev.sectionsJson.plan30Day;
+      }
     } else {
       await db.insert(opportunityPlans).values({
         id: planId,
@@ -1090,7 +1152,13 @@ export async function updateOpportunityPlan(
   input: { expectedVersion: number; sections: OpportunityPlanSections },
   actorId: string,
 ) {
-  const validated = planSectionsSchema.parse(input.sections);
+  const parsed = planSectionsSchema.safeParse(input.sections);
+  if (!parsed.success) {
+    throw unprocessable(
+      parsed.error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; "),
+    );
+  }
+  const validated = parsed.data;
   const db = getDb();
   const [plan] = await db
     .select()
@@ -1106,7 +1174,7 @@ export async function updateOpportunityPlan(
   const activeSet = new Set(ctx.activeEvidence.map((e) => e.id));
   const check = validatePlanClaimEvidenceIds(validated, activeSet);
   if (!check.valid) {
-    throw validationError(`Plan cites inaccessible or withdrawn evidence ID(s): ${check.invalidIds.join(", ")}`);
+    throw unprocessable(`Plan cites inaccessible or withdrawn evidence ID(s): ${check.invalidIds.join(", ")}`);
   }
 
   const prevRevs = await db
@@ -1290,7 +1358,7 @@ export async function addDiscoveryQuestionToPlan(
   actorId: string,
 ) {
   const trimmed = question.trim();
-  if (!trimmed) throw validationError("Discovery question cannot be empty.");
+  if (!trimmed) throw unprocessable("Discovery question cannot be empty.");
 
   const db = getDb();
   const [plan] = await db
@@ -1352,4 +1420,145 @@ export async function addDiscoveryQuestionToPlan(
     .where(eq(opportunityPlans.id, plan.id));
 
   return { ok: true, added: true, planId: plan.id, revisionId: nextRevId };
+}
+
+/**
+ * §03.2: Creates a manual editable plan draft when AI generation is unavailable or fails (0 unit cost).
+ */
+export async function createManualOpportunityPlan(
+  workspaceId: string,
+  opportunityId: string,
+  actorId: string,
+) {
+  const ctx = await loadOpportunityContext(workspaceId, opportunityId);
+  if (ctx.opp.stage !== "accepted") {
+    throw conflict("Accept the opportunity before creating a 30-day sales plan.");
+  }
+
+  const db = getDb();
+  const [existing] = await db
+    .select()
+    .from(opportunityPlans)
+    .where(eq(opportunityPlans.opportunityId, ctx.opp.id))
+    .limit(1);
+  if (existing) {
+    return getOpportunityPlan(workspaceId, opportunityId);
+  }
+
+  const sections = buildDeterministicPlanSections({
+    accountName: ctx.acc.name,
+    rationale: ctx.opp.rationale,
+    contraryEvidence: ctx.opp.contraryEvidenceJson ?? [],
+    buyingWindow: ctx.opp.buyingWindow,
+    evidenceRows: ctx.activeEvidence,
+    contactsRows: ctx.contactsRows,
+    roleHypothesesRows: ctx.roleHypothesesRows,
+    committeeGaps: ctx.committeeRoleRows,
+    committeeMembers: ctx.committeeMemberRows,
+    incumbents: ctx.incumbents,
+    offer: ctx.offer,
+    ownerId: ctx.opp.ownerId ?? actorId,
+  });
+
+  const snapshot: PlanSourceSnapshot = {
+    evidenceIds: ctx.activeEvidence.map((e) => e.id),
+    contactIds: ctx.contactsRows.map((c) => c.id),
+    offerVersion: ctx.offer.version,
+    committeeFingerprint: ctx.committeeFingerprint,
+    supplierFingerprint: ctx.supplierFingerprint,
+    capturedAt: new Date().toISOString(),
+  };
+
+  const now = new Date();
+  const planId = newId("pln");
+  const revId = newId("prv");
+
+  await db.insert(opportunityPlans).values({
+    id: planId,
+    tenantId: ctx.opp.tenantId,
+    workspaceId,
+    opportunityId: ctx.opp.id,
+    accountId: ctx.acc.id,
+    status: "draft",
+    currentRevisionId: revId,
+    version: 1,
+    staleReasonsJson: [],
+    sourceSnapshotJson: snapshot,
+    createdBy: actorId,
+    createdAt: now,
+    updatedAt: now,
+  });
+
+  await db.insert(opportunityPlanRevisions).values({
+    id: revId,
+    planId,
+    revisionNumber: 1,
+    model: "manual-editor",
+    promptVersion: PROMPT_VERSION,
+    unitCost: 0,
+    sectionsJson: sections,
+    userEdited: true,
+    createdBy: actorId,
+    createdAt: now,
+  });
+
+  return getOpportunityPlan(workspaceId, opportunityId);
+}
+
+/**
+ * §03.2: Restores a prior revision (e.g. last approved plan) as the active draft revision.
+ */
+export async function restoreOpportunityPlanRevision(
+  workspaceId: string,
+  planId: string,
+  revisionId: string,
+  actorId: string,
+) {
+  const db = getDb();
+  const [plan] = await db
+    .select()
+    .from(opportunityPlans)
+    .where(and(eq(opportunityPlans.id, planId), eq(opportunityPlans.workspaceId, workspaceId)))
+    .limit(1);
+  if (!plan) throw notFound("Plan not found");
+
+  const [targetRev] = await db
+    .select()
+    .from(opportunityPlanRevisions)
+    .where(and(eq(opportunityPlanRevisions.id, revisionId), eq(opportunityPlanRevisions.planId, plan.id)))
+    .limit(1);
+  if (!targetRev) throw notFound("Revision not found");
+
+  const prevRevs = await db
+    .select({ revisionNumber: opportunityPlanRevisions.revisionNumber })
+    .from(opportunityPlanRevisions)
+    .where(eq(opportunityPlanRevisions.planId, plan.id))
+    .orderBy(desc(opportunityPlanRevisions.revisionNumber))
+    .limit(1);
+
+  const now = new Date();
+  const newRevId = newId("prv");
+  await db.insert(opportunityPlanRevisions).values({
+    id: newRevId,
+    planId: plan.id,
+    revisionNumber: (prevRevs[0]?.revisionNumber ?? 0) + 1,
+    model: `restored-rev-${targetRev.revisionNumber}`,
+    promptVersion: PROMPT_VERSION,
+    unitCost: 0,
+    sectionsJson: targetRev.sectionsJson,
+    userEdited: true,
+    createdBy: actorId,
+    createdAt: now,
+  });
+
+  await db
+    .update(opportunityPlans)
+    .set({
+      currentRevisionId: newRevId,
+      version: plan.version + 1,
+      updatedAt: now,
+    })
+    .where(eq(opportunityPlans.id, plan.id));
+
+  return getOpportunityPlan(workspaceId, plan.opportunityId);
 }

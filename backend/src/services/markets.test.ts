@@ -104,4 +104,70 @@ describe("computeMarketMapView (Feature 01 acceptance)", () => {
 
     expect(res.rows.map((r) => r.accountId)).toEqual(["acc-1", "acc-2"]);
   });
+
+  it("excludes customers and touched accounts from untouchedHighFit and exposes full filterOptions", () => {
+    const rows = [
+      makeRow(1, {
+        customerStatus: "prospect",
+        highFit: true,
+        untouched: true,
+        growthSignal: "new_facility",
+        technologies: ["AWS"],
+        incumbentName: "OldVendor",
+      }),
+      makeRow(2, {
+        customerStatus: "customer",
+        highFit: true,
+        untouched: true,
+        growthSignal: "expansion",
+      }),
+      makeRow(3, {
+        customerStatus: "prospect",
+        highFit: true,
+        untouched: false,
+      }),
+    ];
+
+    const res = computeMarketMapView({
+      allRows: rows,
+      filters: {},
+      annualContractMin: null,
+      annualContractMax: null,
+      currency: "GBP",
+      snapshotTime: "2026-12-22T00:00:00.000Z",
+    });
+
+    expect(res.coverage.highFit).toBe(3);
+    expect(res.coverage.untouchedHighFit).toBe(1);
+    expect(res.filterOptions.growthSignals).toEqual(["expansion", "hiring", "new_facility"]);
+    expect(res.filterOptions.technologies).toEqual(["AWS", "Cisco"]);
+    expect(res.filterOptions.incumbents).toEqual(["OldVendor"]);
+  });
+
+  it("applies saved segment filters dynamically when current account data changes", () => {
+    const savedFilters = { industries: ["Manufacturing"], fit: ["high" as const] };
+    const initial = computeMarketMapView({
+      allRows: [makeRow(1, { industry: "Manufacturing", highFit: true })],
+      filters: savedFilters,
+      annualContractMin: null,
+      annualContractMax: null,
+      currency: "GBP",
+      snapshotTime: "2026-12-22T00:00:00.000Z",
+    });
+    expect(initial.total).toBe(1);
+
+    const reopened = computeMarketMapView({
+      allRows: [
+        makeRow(1, { industry: "Manufacturing", highFit: true }),
+        makeRow(2, { industry: "Manufacturing", highFit: true }),
+        makeRow(3, { industry: "Retail", highFit: true }),
+      ],
+      filters: savedFilters,
+      annualContractMin: null,
+      annualContractMax: null,
+      currency: "GBP",
+      snapshotTime: "2026-12-23T00:00:00.000Z",
+    });
+    expect(reopened.rows.map((r) => r.accountId)).toEqual(["acc-1", "acc-2"]);
+  });
 });

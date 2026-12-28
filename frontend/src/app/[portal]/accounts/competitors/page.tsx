@@ -25,7 +25,9 @@ import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { formatDate } from "@/lib/utils/dates";
+import { listMemberships, type MembershipRow } from "@/lib/api/memberships";
 import {
+  acknowledgeSupplierReminder,
   addSupplierAccountToMarket,
   createCompetitor,
   createSupplierEvent,
@@ -40,6 +42,7 @@ import {
   type SupplierDateType,
   type SupplierEventsResponse,
   type SupplierEvidenceType,
+  type SupplierMentionKind,
   type SupplierStatus,
 } from "@/lib/api/competitors";
 
@@ -68,8 +71,11 @@ export default function CompetitorsPage() {
 
   // Filters
   const [filterCompId, setFilterCompId] = useState("");
+  const [filterProduct, setFilterProduct] = useState("");
   const [filterGeo, setFilterGeo] = useState("");
+  const [filterOwnerId, setFilterOwnerId] = useState("");
   const [filterWindow, setFilterWindow] = useState<number | undefined>(undefined);
+  const [members, setMembers] = useState<MembershipRow[]>([]);
 
   // Create Competitor form
   const [compName, setCompName] = useState("");
@@ -89,6 +95,8 @@ export default function CompetitorsPage() {
   const [evDateType, setEvDateType] = useState<SupplierDateType>("end_date");
   const [evDate, setEvDate] = useState("");
   const [evDateConf, setEvDateConf] = useState<SupplierDateConfidence>("verified");
+  const [evExtensionClause, setEvExtensionClause] = useState("");
+  const [evMentionKind, setEvMentionKind] = useState<SupplierMentionKind | "">("");
   const [evSourceUrl, setEvSourceUrl] = useState("");
   const [evExcerpt, setEvExcerpt] = useState("");
 
@@ -99,12 +107,18 @@ export default function CompetitorsPage() {
     if (!workspaceId) return;
     setLoading(true);
     try {
-      const res = await listSupplierEvents(workspaceId, {
-        competitorId: filterCompId || undefined,
-        geography: filterGeo || undefined,
-        windowDays: filterWindow,
-      });
+      const [res, memRes] = await Promise.all([
+        listSupplierEvents(workspaceId, {
+          competitorId: filterCompId || undefined,
+          product: filterProduct.trim() || undefined,
+          geography: filterGeo || undefined,
+          ownerId: filterOwnerId || undefined,
+          windowDays: filterWindow,
+        }),
+        listMemberships(workspaceId).catch(() => ({ memberships: [] as MembershipRow[] })),
+      ]);
       setData(res);
+      setMembers(memRes.memberships.filter((m) => !m.revokedAt));
       setError(null);
       if (!evCompId && res.competitors[0]) setEvCompId(res.competitors[0].id);
       if (!evAccId && res.accounts[0]) setEvAccId(res.accounts[0].id);
@@ -113,7 +127,7 @@ export default function CompetitorsPage() {
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, filterCompId, filterGeo, filterWindow, evCompId, evAccId]);
+  }, [workspaceId, filterCompId, filterProduct, filterGeo, filterOwnerId, filterWindow, evCompId, evAccId]);
 
   useEffect(() => {
     void load();
@@ -185,12 +199,16 @@ export default function CompetitorsPage() {
         dateType: evDateType,
         effectiveDate: evDate || null,
         dateConfidence: evDateConf,
+        extensionClause: evExtensionClause.trim() || null,
+        mentionKind: evMentionKind || null,
         sourceUrl: evSourceUrl.trim() || null,
         sourceExcerpt: evExcerpt.trim() || null,
       });
       setData(res);
       setEvProduct("");
       setEvDate("");
+      setEvExtensionClause("");
+      setEvMentionKind("");
       setEvSourceUrl("");
       setEvExcerpt("");
       setNotice("Recorded supplier evidence.");
@@ -322,6 +340,39 @@ export default function CompetitorsPage() {
             <LoadingState label="Loading competitor displacement intelligence..." />
           ) : (
             <>
+              {data.deliveredReminders && data.deliveredReminders.length > 0 && (
+                <Card className="border-amber-300 bg-amber-50 p-4">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-amber-950">
+                    <Bell size={14} /> Upcoming Contract &amp; Renewal Reminders ({data.deliveredReminders.length})
+                  </div>
+                  <div className="mt-2 space-y-1.5 text-xs">
+                    {data.deliveredReminders.map((rem) => (
+                      <div
+                        key={rem.id}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2"
+                      >
+                        <span>
+                          <strong>{rem.accountName}</strong> ({rem.competitorName}) —{" "}
+                          {rem.eventType.replace(/_/g, " ")} ({rem.leadDays}d lead reminder ·{" "}
+                          {formatDate(rem.remindAt)})
+                        </span>
+                        <Button
+                          variant="secondary"
+                          className="h-7 px-2 text-[11px]"
+                          disabled={busy}
+                          onClick={async () => {
+                            if (!workspaceId) return;
+                            await acknowledgeSupplierReminder(workspaceId, rem.id);
+                            await load();
+                          }}
+                        >
+                          Acknowledge
+                        </Button>
+                      </div>
+                    ))}
+                  </div>
+                </Card>
+              )}
               {/* 1. Competitor Watchlist */}
               <Card className="space-y-4 p-5">
                 <div className="flex items-center gap-2">
@@ -476,7 +527,13 @@ export default function CompetitorsPage() {
                     />
                     <select
                       value={evType}
-                      onChange={(e) => setEvType(e.target.value as SupplierEvidenceType)}
+                      onChange={(e) => {
+                        const nextType = e.target.value as SupplierEvidenceType;
+                        setEvType(nextType);
+                        if ((nextType === "migration_vacancy" || nextType === "supplier_mention") && evStatus === "confirmed_use") {
+                          setEvStatus("possible_use");
+                        }
+                      }}
                       className="h-9 rounded-lg border border-[var(--line)] bg-white px-2 text-xs"
                     >
                       <option value="contract_award">Contract / Award</option>
@@ -521,6 +578,24 @@ export default function CompetitorsPage() {
                     </select>
 
                     <input
+                      type="text"
+                      value={evExtensionClause}
+                      onChange={(e) => setEvExtensionClause(e.target.value)}
+                      placeholder="Extension clause (e.g. 12m auto-renew)"
+                      className="h-9 rounded-lg border border-[var(--line)] bg-white px-3 text-xs"
+                    />
+                    <select
+                      value={evMentionKind}
+                      onChange={(e) => setEvMentionKind(e.target.value as SupplierMentionKind | "")}
+                      className="h-9 rounded-lg border border-[var(--line)] bg-white px-2 text-xs"
+                    >
+                      <option value="">Mention kind (if mention)…</option>
+                      <option value="customer_reference">Customer reference</option>
+                      <option value="comparison">Comparison</option>
+                      <option value="reseller">Reseller listing</option>
+                      <option value="news">News mention</option>
+                    </select>
+                    <input
                       type="url"
                       value={evSourceUrl}
                       onChange={(e) => setEvSourceUrl(e.target.value)}
@@ -532,7 +607,7 @@ export default function CompetitorsPage() {
                       value={evExcerpt}
                       onChange={(e) => setEvExcerpt(e.target.value)}
                       placeholder="Permitted excerpt / note"
-                      className="h-9 rounded-lg border border-[var(--line)] bg-white px-3 text-xs"
+                      className="h-9 rounded-lg border border-[var(--line)] bg-white px-3 text-xs md:col-span-3"
                     />
                     <Button type="submit" variant="primary" className="h-9 text-xs" disabled={busy}>
                       Save Evidence
@@ -568,11 +643,33 @@ export default function CompetitorsPage() {
                     </select>
                     <input
                       type="text"
+                      value={filterProduct}
+                      onChange={(e) => setFilterProduct(e.target.value)}
+                      placeholder="Product"
+                      className="h-8 w-28 rounded-lg border border-[var(--line)] bg-white px-2.5"
+                    />
+                    <input
+                      type="text"
                       value={filterGeo}
                       onChange={(e) => setFilterGeo(e.target.value)}
                       placeholder="Country (e.g. GB, IN)"
                       className="h-8 w-36 rounded-lg border border-[var(--line)] bg-white px-2.5"
                     />
+                    {members.length > 0 ? (
+                      <select
+                        value={filterOwnerId}
+                        onChange={(e) => setFilterOwnerId(e.target.value)}
+                        className="h-8 rounded-lg border border-[var(--line)] bg-white px-2"
+                        aria-label="Filter by owner"
+                      >
+                        <option value="">All owners</option>
+                        {members.map((m) => (
+                          <option key={m.userId} value={m.userId}>
+                            {m.name || m.email}
+                          </option>
+                        ))}
+                      </select>
+                    ) : null}
                     <div className="flex rounded-lg border border-[var(--line)] bg-white p-0.5">
                       {[undefined, 30, 90, 180, 365].map((days) => (
                         <button
@@ -623,6 +720,11 @@ export default function CompetitorsPage() {
                                       : "Date:"}{" "}
                                   <strong>{ev.effectiveDate ? formatDate(ev.effectiveDate) : "Not set"}</strong>
                                 </span>
+                                {ev.extensionClause && (
+                                  <span>
+                                    Extension: <strong>{ev.extensionClause}</strong>
+                                  </span>
+                                )}
                                 {ev.scheduledReminders.length > 0 && (
                                   <span className="inline-flex items-center gap-1 text-emerald-700">
                                     <Bell size={12} /> {ev.scheduledReminders.length} reminder(s) scheduled
@@ -744,6 +846,12 @@ export default function CompetitorsPage() {
                                 <div className="space-y-0.5">
                                   <div className="flex flex-wrap items-center gap-1.5">
                                     <Badge tone="default">{item.evidenceType.replace(/_/g, " ")}</Badge>
+                                    {item.mentionKind && (
+                                      <Badge tone="blue">{item.mentionKind.replace(/_/g, " ")}</Badge>
+                                    )}
+                                    {item.extensionClause && (
+                                      <Badge tone="default">Ext: {item.extensionClause}</Badge>
+                                    )}
                                     {item.sourceUrl ? (
                                       <a
                                         href={item.sourceUrl}

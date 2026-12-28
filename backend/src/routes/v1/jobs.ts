@@ -2,10 +2,13 @@ import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "../../db/client.js";
-import { researchRuns } from "../../db/schema/index.js";
+import { markets, researchRuns, type MarketCriteria } from "../../db/schema/index.js";
 import { authenticateRequired } from "../../middleware/authenticate.js";
-import { loadMembership } from "../../middleware/requireMembership.js";
-import { notFound } from "../../utils/errors.js";
+import { loadMembership, requireCap } from "../../middleware/requireMembership.js";
+import { conflict, notFound, validationError } from "../../utils/errors.js";
+import { reserveResearchBudget } from "../../services/budget.js";
+import { executeMarketCreation, type MarketCreationJobData } from "../../services/markets.js";
+import { getBoss, JOB_MARKET_CREATE, wakeWorkers } from "../../jobs/queue.js";
 
 function mapJobState(status: string): "queued" | "running" | "complete" | "partial" | "failed" {
   switch (status) {
@@ -60,5 +63,68 @@ export async function jobRoutes(app: FastifyInstance) {
       startedAt: run.startedAt?.toISOString() ?? null,
       completedAt: run.completedAt?.toISOString() ?? null,
     };
+  });
+
+  app.post("/v1/jobs/:id/retry", { preHandler: authenticateRequired }, async (req, reply) => {
+    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
+    const db = getDb();
+    const [run] = await db.select().from(researchRuns).where(eq(researchRuns.id, id)).limit(1);
+    if (!run) throw notFound("Job not found");
+
+    const m = await loadMembership(req, run.workspaceId);
+    requireCap(m, "discover");
+
+    if (mapJobState(run.status) !== "failed") {
+      throw conflict("Only failed jobs can be retried.");
+    }
+    if (run.mode !== "market_discovery") {
+      throw validationError(`Manual retry is not supported for job mode "${run.mode}".`);
+    }
+
+    const [market] = await db
+      .select()
+      .from(markets)
+      .where(eq(markets.lastJobId, run.id))
+      .limit(1);
+    if (!market) throw notFound("Associated market not found for retry");
+
+    const reservedUnits = Math.max(1, run.budgetReserved);
+    await reserveResearchBudget(m.tenantId, reservedUnits);
+    await db
+      .update(researchRuns)
+      .set({
+        status: "queued",
+        progressPct: 0,
+        errorCode: null,
+        errorMessage: null,
+        completedAt: null,
+      })
+      .where(eq(researchRuns.id, run.id));
+
+    const jobData: MarketCreationJobData = {
+      tenantId: m.tenantId,
+      workspaceId: run.workspaceId,
+      userId: m.userId,
+      marketId: market.id,
+      jobId: run.id,
+      reviewedCriteria: market.reviewedCriteriaJson as MarketCriteria,
+      reservedUnits,
+    };
+
+    if (!process.env.VITEST) {
+      try {
+        const boss = await getBoss();
+        await boss.send(JOB_MARKET_CREATE, jobData, { singletonKey: `${run.id}:retry:${Date.now()}` });
+        wakeWorkers();
+        reply.status(202);
+        return { id: run.id, status: "queued" as const };
+      } catch {
+        // Fall back to inline execution if pg-boss is unavailable
+      }
+    }
+
+    const done = await executeMarketCreation(jobData);
+    reply.status(202);
+    return { id: run.id, status: done.status };
   });
 }

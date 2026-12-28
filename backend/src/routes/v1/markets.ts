@@ -10,11 +10,23 @@ import {
   previewCsvImport,
   previewMarket,
   researchMarketAccounts,
+  resolveMarketSubsidiary,
   sendMarketAccountsToMonitor,
   updateMarket,
 } from "../../services/markets.js";
-import { validationError } from "../../utils/errors.js";
+import { unprocessable, validationError } from "../../utils/errors.js";
 import { runIdempotent } from "../../utils/idempotency.js";
+
+function parseField<S extends z.ZodTypeAny>(schema: S, data: unknown): z.output<S> {
+  const res = schema.safeParse(data);
+  if (!res.success) {
+    throw unprocessable(
+      res.error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; "),
+      { issues: res.error.issues.map((i) => ({ path: i.path, message: i.message })) },
+    );
+  }
+  return res.data as z.output<S>;
+}
 
 function resolveWorkspaceId(req: FastifyRequest, explicit?: string): string {
   const headerWs = typeof req.headers["x-workspace-id"] === "string" ? req.headers["x-workspace-id"].trim() : "";
@@ -38,6 +50,7 @@ const criteriaSchema = z.object({
 });
 
 const csvRowSchema = z.object({
+  accountId: z.string().trim().nullable().optional(),
   company: z.string().trim(),
   domain: z.string().trim().nullable().optional(),
   country: z.string().trim().nullable().optional(),
@@ -60,14 +73,15 @@ const filterStateSchema = z.object({
 /** Feature 01 — AI Market Intelligence Map routes under /v1/markets. */
 export async function marketRoutes(app: FastifyInstance) {
   app.post("/v1/markets/preview", { preHandler: authenticateRequired }, async (req) => {
-    const body = z
-      .object({
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         website: z.string().trim().nullable().optional(),
         offerText: z.string().trim().nullable().optional(),
         filters: criteriaSchema.partial().optional(),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
@@ -84,12 +98,13 @@ export async function marketRoutes(app: FastifyInstance) {
   });
 
   app.post("/v1/markets/import-preview", { preHandler: authenticateRequired }, async (req) => {
-    const body = z
-      .object({
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         rows: z.array(csvRowSchema).max(2000),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
@@ -99,8 +114,8 @@ export async function marketRoutes(app: FastifyInstance) {
   });
 
   app.post("/v1/markets", { preHandler: authenticateRequired }, async (req, reply) => {
-    const body = z
-      .object({
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         previewToken: z.string().trim().min(1),
         name: z.string().trim().min(1).max(160),
@@ -108,8 +123,9 @@ export async function marketRoutes(app: FastifyInstance) {
         costCeiling: z.coerce.number().int().min(1).max(100),
         csvRows: z.array(csvRowSchema).max(2000).optional(),
         approvedSubsidiaries: z.array(csvRowSchema).max(500).optional(),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
@@ -168,9 +184,10 @@ export async function marketRoutes(app: FastifyInstance) {
     let filters;
     if (q.filters) {
       try {
-        filters = filterStateSchema.parse(JSON.parse(q.filters));
-      } catch {
-        throw validationError("Invalid filters JSON.");
+        filters = parseField(filterStateSchema, JSON.parse(q.filters));
+      } catch (err) {
+        if (err && typeof err === "object" && "statusCode" in err) throw err;
+        throw unprocessable("Invalid filters JSON.");
       }
     }
 
@@ -277,5 +294,28 @@ export async function marketRoutes(app: FastifyInstance) {
     });
     reply.status(out.statusCode);
     return out.body;
+  });
+
+  app.post("/v1/markets/:id/subsidiaries/:accountId/resolve", { preHandler: authenticateRequired }, async (req) => {
+    const { id, accountId } = z
+      .object({ id: z.string().min(1), accountId: z.string().min(1) })
+      .parse(req.params);
+    const body = parseField(
+      z.object({
+        workspaceId: z.string().trim().optional(),
+        decision: z.enum(["approve", "reject"]),
+      }),
+      req.body ?? {},
+    );
+    const wsId = resolveWorkspaceId(req, body.workspaceId);
+    const m = await loadMembership(req, wsId);
+    requireCap(m, "discover");
+
+    return resolveMarketSubsidiary({
+      workspaceId: wsId,
+      marketId: id,
+      accountId,
+      decision: body.decision,
+    });
   });
 }

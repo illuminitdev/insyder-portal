@@ -21,19 +21,23 @@ import { PortalLink as Link } from "@/components/layout/PortalLink";
 import { Badge } from "@/components/ui/Badge";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
+import { Modal } from "@/components/ui/Modal";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { listMemberships, type MembershipRow } from "@/lib/api/memberships";
 import { formatDate } from "@/lib/utils/dates";
 import {
   approveOpportunityPlan,
+  createManualOpportunityPlan,
   estimateOpportunityPlan,
   generateOpportunityPlan,
   getOpportunityPlan,
   openDraftFromOpportunityPlan,
+  restoreOpportunityPlanRevision,
   updateOpportunityPlan,
   type OpportunityPlanEstimate,
   type OpportunityPlanResponse,
   type OpportunityPlanSections,
+  type PlanClaim,
 } from "@/lib/api/opportunityPlans";
 
 export default function OpportunityPlanPage() {
@@ -47,6 +51,9 @@ export default function OpportunityPlanPage() {
   const [sections, setSections] = useState<OpportunityPlanSections | null>(null);
   const [selectedActions, setSelectedActions] = useState<Set<string>>(new Set(["day_1", "day_7", "day_14", "day_30"]));
   const [instruction, setInstruction] = useState("");
+  const [regenModalOpen, setRegenModalOpen] = useState(false);
+  const [preserveEdits, setPreserveEdits] = useState(true);
+  const [genFailed, setGenFailed] = useState(false);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -85,20 +92,57 @@ export default function OpportunityPlanPage() {
     return () => clearTimeout(t);
   }, [notice]);
 
-  async function handleGenerate() {
+  async function handleGenerate(opts?: { preserveUserEdits?: boolean }) {
     if (!workspaceId || !opportunityId) return;
     setBusy(true);
     setError(null);
+    setGenFailed(false);
     try {
       const res = await generateOpportunityPlan(workspaceId, opportunityId, {
         confirmCost: true,
+        preserveUserEdits: opts?.preserveUserEdits,
         instruction: instruction.trim() || undefined,
       });
       setData(res);
       if (res.currentRevision) setSections(res.currentRevision.sectionsJson);
+      setRegenModalOpen(false);
       setNotice("30-day sales plan generated.");
     } catch (e) {
+      setGenFailed(true);
       setError(e instanceof Error ? e.message : "Could not generate plan");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleManualFallback() {
+    if (!workspaceId || !opportunityId) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await createManualOpportunityPlan(workspaceId, opportunityId);
+      setData(res);
+      if (res.currentRevision) setSections(res.currentRevision.sectionsJson);
+      setGenFailed(false);
+      setNotice("Opened manual plan editor (0 research units used).");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not open manual editor");
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function handleRestoreRevision(revisionId: string) {
+    if (!workspaceId || !data?.plan) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const res = await restoreOpportunityPlanRevision(workspaceId, data.plan.id, revisionId);
+      setData(res);
+      if (res.currentRevision) setSections(res.currentRevision.sectionsJson);
+      setNotice("Restored selected revision.");
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not restore revision");
     } finally {
       setBusy(false);
     }
@@ -218,7 +262,7 @@ export default function OpportunityPlanPage() {
                       ))}
                     </ul>
                   </div>
-                  <Button variant="secondary" disabled={busy} onClick={() => void handleGenerate()}>
+                  <Button variant="secondary" disabled={busy} onClick={() => setRegenModalOpen(true)}>
                     <RefreshCw size={13} /> Regenerate Plan (1 unit)
                   </Button>
                 </div>
@@ -257,7 +301,12 @@ export default function OpportunityPlanPage() {
                   className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-sm"
                 />
 
-                <div className="flex justify-end">
+                <div className="flex flex-wrap justify-end gap-2">
+                  {genFailed && (
+                    <Button variant="secondary" disabled={busy} onClick={() => void handleManualFallback()}>
+                      <FileText size={14} /> Open Manual Plan Editor (0 units)
+                    </Button>
+                  )}
                   <Button variant="primary" disabled={busy || data.opportunity.stage !== "accepted"} onClick={() => void handleGenerate()}>
                     <Sparkles size={14} /> {busy ? "Generating…" : "Confirm 1 unit & Generate Plan"}
                   </Button>
@@ -274,9 +323,28 @@ export default function OpportunityPlanPage() {
                       Rev {data.currentRevision?.revisionNumber ?? 1} · {data.currentRevision?.model} · Updated{" "}
                       {formatDate(data.plan.updatedAt)}
                     </span>
+                    {data.revisions.length > 1 ? (
+                      <select
+                        value=""
+                        onChange={(e) => {
+                          if (e.target.value) void handleRestoreRevision(e.target.value);
+                        }}
+                        className="h-7 rounded border border-[var(--line)] bg-white px-2 text-xs text-[var(--foreground)]"
+                        aria-label="Restore previous revision"
+                      >
+                        <option value="">Restore revision…</option>
+                        {data.revisions
+                          .filter((r) => r.id !== data.currentRevision?.id)
+                          .map((r) => (
+                            <option key={r.id} value={r.id}>
+                              Rev {r.revisionNumber} ({r.model}) · {formatDate(r.createdAt)}
+                            </option>
+                          ))}
+                      </select>
+                    ) : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
-                    <Button variant="secondary" disabled={busy} onClick={() => void handleGenerate()}>
+                    <Button variant="secondary" disabled={busy} onClick={() => setRegenModalOpen(true)}>
                       <RefreshCw size={14} /> Regenerate (1 unit)
                     </Button>
                     <Button variant="secondary" disabled={busy} onClick={() => void handleSave()}>
@@ -293,7 +361,10 @@ export default function OpportunityPlanPage() {
 
                 {/* 1. Why Now */}
                 <Card className="space-y-3 p-5">
-                  <h3 className="text-sm font-semibold text-[var(--foreground)]">1. Why Now</h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-[var(--foreground)]">1. Why Now</h3>
+                    {data.staleSections?.includes("whyNow") && <Badge tone="amber">Stale section</Badge>}
+                  </div>
                   <textarea
                     rows={3}
                     value={sections.whyNow.summary}
@@ -302,6 +373,34 @@ export default function OpportunityPlanPage() {
                     }
                     className="w-full rounded-lg border border-[var(--line)] p-3 text-sm"
                   />
+                  {sections.whyNow.claims.length > 0 && (
+                    <div className="space-y-1 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-2.5 text-xs">
+                      <p className="font-medium text-[var(--foreground)]">Claim-to-Source Links:</p>
+                      {sections.whyNow.claims.map((c: PlanClaim, i: number) => (
+                        <div key={i} className="flex flex-wrap items-center gap-1.5 text-[var(--muted)]">
+                          <span>• {c.text}</span>
+                          {c.evidenceIds.map((evId) => {
+                            const ev = data.evidenceList.find((x) => x.id === evId);
+                            return ev ? (
+                              <a
+                                key={evId}
+                                href={ev.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 text-[11px] text-[var(--brand-active)] underline"
+                              >
+                                [{ev.title || ev.eventType}] <ExternalLink size={10} />
+                              </a>
+                            ) : (
+                              <Badge key={evId} tone="amber">
+                                Withdrawn: {evId}
+                              </Badge>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                   {sections.whyNow.contraryEvidence.length > 0 && (
                     <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
                       <strong>Contrary evidence:</strong> {sections.whyNow.contraryEvidence.join(" · ")}
@@ -311,7 +410,10 @@ export default function OpportunityPlanPage() {
 
                 {/* 2. Who to Approach */}
                 <Card className="space-y-3 p-5">
-                  <h3 className="text-sm font-semibold text-[var(--foreground)]">2. Who to Approach</h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-[var(--foreground)]">2. Who to Approach</h3>
+                    {data.staleSections?.includes("whoToApproach") && <Badge tone="amber">Stale section</Badge>}
+                  </div>
                   <div className="grid gap-3 md:grid-cols-2">
                     <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
                       Recommended Role
@@ -355,11 +457,42 @@ export default function OpportunityPlanPage() {
                       ))}
                     </div>
                   )}
+                  {sections.whoToApproach.claims.length > 0 && (
+                    <div className="space-y-1 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-2.5 text-xs">
+                      <p className="font-medium text-[var(--foreground)]">Claim-to-Source Links:</p>
+                      {sections.whoToApproach.claims.map((c: PlanClaim, i: number) => (
+                        <div key={i} className="flex flex-wrap items-center gap-1.5 text-[var(--muted)]">
+                          <span>• {c.text}</span>
+                          {c.evidenceIds.map((evId) => {
+                            const ev = data.evidenceList.find((x) => x.id === evId);
+                            return ev ? (
+                              <a
+                                key={evId}
+                                href={ev.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 text-[11px] text-[var(--brand-active)] underline"
+                              >
+                                [{ev.title || ev.eventType}] <ExternalLink size={10} />
+                              </a>
+                            ) : (
+                              <Badge key={evId} tone="amber">
+                                Withdrawn: {evId}
+                              </Badge>
+                            );
+                          })}
+                        </div>
+                      ))}
+                    </div>
+                  )}
                 </Card>
 
                 {/* 3. What to Offer */}
                 <Card className="space-y-3 p-5">
-                  <h3 className="text-sm font-semibold text-[var(--foreground)]">3. What to Offer</h3>
+                  <div className="flex items-center justify-between gap-2">
+                    <h3 className="text-sm font-semibold text-[var(--foreground)]">3. What to Offer</h3>
+                    {data.staleSections?.includes("whatToOffer") && <Badge tone="amber">Stale section</Badge>}
+                  </div>
                   <div className="grid gap-3 md:grid-cols-2">
                     <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
                       Matching Product / Offer
@@ -401,21 +534,76 @@ export default function OpportunityPlanPage() {
                     }
                     className="w-full rounded-lg border border-[var(--line)] p-3 text-sm"
                   />
-                  {sections.whatToOffer.collateralCited.length > 0 && (
-                    <div className="space-y-1 text-xs text-[var(--muted)]">
-                      <span className="font-medium">Approved Collateral Cited:</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {sections.whatToOffer.collateralCited.map((c, idx) => (
-                          <Badge key={idx} tone="default">
-                            {c}
-                          </Badge>
-                        ))}
-                      </div>
-                    </div>
-                  )}
-                  {sections.whatToOffer.caseStudies.length > 0 && (
-                    <div className="space-y-1 text-xs text-[var(--muted)]">
-                      <span className="font-medium">Case Studies:</span> {sections.whatToOffer.caseStudies.join(", ")}
+                  <div className="grid gap-3 md:grid-cols-2">
+                    <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
+                      Approved Collateral Cited (comma-separated)
+                      <input
+                        type="text"
+                        value={sections.whatToOffer.collateralCited.join(", ")}
+                        onChange={(e) =>
+                          setSections({
+                            ...sections,
+                            whatToOffer: {
+                              ...sections.whatToOffer,
+                              collateralCited: e.target.value
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean),
+                            },
+                          })
+                        }
+                        placeholder="e.g. 99.99% uptime SLA, ISO 27001 brief"
+                        className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-xs text-[var(--foreground)]"
+                      />
+                    </label>
+                    <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
+                      Approved Case Studies (comma-separated, leave blank if none)
+                      <input
+                        type="text"
+                        value={sections.whatToOffer.caseStudies.join(", ")}
+                        onChange={(e) =>
+                          setSections({
+                            ...sections,
+                            whatToOffer: {
+                              ...sections.whatToOffer,
+                              caseStudies: e.target.value
+                                .split(",")
+                                .map((s) => s.trim())
+                                .filter(Boolean),
+                            },
+                          })
+                        }
+                        placeholder="Leave blank unless matching case study exists"
+                        className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-xs text-[var(--foreground)]"
+                      />
+                    </label>
+                  </div>
+                  {sections.whatToOffer.claims.length > 0 && (
+                    <div className="space-y-1 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-2.5 text-xs">
+                      <p className="font-medium text-[var(--foreground)]">Claim-to-Source Links:</p>
+                      {sections.whatToOffer.claims.map((c: PlanClaim, i: number) => (
+                        <div key={i} className="flex flex-wrap items-center gap-1.5 text-[var(--muted)]">
+                          <span>• {c.text}</span>
+                          {c.evidenceIds.map((evId) => {
+                            const ev = data.evidenceList.find((x) => x.id === evId);
+                            return ev ? (
+                              <a
+                                key={evId}
+                                href={ev.url}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 rounded bg-white px-1.5 py-0.5 text-[11px] text-[var(--brand-active)] underline"
+                              >
+                                [{ev.title || ev.eventType}] <ExternalLink size={10} />
+                              </a>
+                            ) : (
+                              <Badge key={evId} tone="amber">
+                                Withdrawn: {evId}
+                              </Badge>
+                            );
+                          })}
+                        </div>
+                      ))}
                     </div>
                   )}
                 </Card>
@@ -547,10 +735,30 @@ export default function OpportunityPlanPage() {
                             }}
                             className="h-8 w-full rounded border border-[var(--line)] bg-white px-2.5 text-sm font-medium"
                           />
-                          <p className="text-xs text-[var(--muted)]">
-                            <strong>Objective:</strong> {action.objective} · <strong>Done when:</strong>{" "}
-                            {action.completionCondition}
-                          </p>
+                          <div className="grid gap-2 sm:grid-cols-2">
+                            <input
+                              type="text"
+                              value={action.objective}
+                              onChange={(e) => {
+                                const next = [...sections.plan30Day];
+                                next[idx] = { ...action, objective: e.target.value };
+                                setSections({ ...sections, plan30Day: next });
+                              }}
+                              placeholder="Objective"
+                              className="h-8 rounded border border-[var(--line)] bg-white px-2.5 text-xs"
+                            />
+                            <input
+                              type="text"
+                              value={action.completionCondition}
+                              onChange={(e) => {
+                                const next = [...sections.plan30Day];
+                                next[idx] = { ...action, completionCondition: e.target.value };
+                                setSections({ ...sections, plan30Day: next });
+                              }}
+                              placeholder="Completion condition"
+                              className="h-8 rounded border border-[var(--line)] bg-white px-2.5 text-xs"
+                            />
+                          </div>
                         </div>
                       );
                     })}
@@ -586,6 +794,60 @@ export default function OpportunityPlanPage() {
             ) : null}
           </>
         )}
+
+        <Modal
+          open={regenModalOpen}
+          onClose={() => setRegenModalOpen(false)}
+          title="Confirm Plan Regeneration"
+        >
+          <div className="space-y-4 text-xs">
+            <p className="text-[var(--muted)]">
+              Regenerating creates a new revision and charges <strong>1 research unit</strong>. Your previous revisions
+              (including any approved plan) remain saved in history.
+            </p>
+            {data?.staleReasons.length ? (
+              <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 text-amber-950">
+                <p className="font-semibold">Detected changes since last snapshot:</p>
+                <ul className="mt-1 list-disc pl-4">
+                  {data.staleReasons.map((r, i) => (
+                    <li key={i}>{r}</li>
+                  ))}
+                </ul>
+              </div>
+            ) : (
+              <div className="rounded-lg border border-[var(--line)] bg-[#fafaf8] p-3 text-[var(--muted)]">
+                No source changes detected; regenerating will refresh the AI draft with current context.
+              </div>
+            )}
+            <label className="flex items-center gap-2 font-medium text-[var(--foreground)]">
+              <input
+                type="checkbox"
+                checked={preserveEdits}
+                onChange={(e) => setPreserveEdits(e.target.checked)}
+              />
+              Preserve my edited conversation guide &amp; 30-day actions
+            </label>
+            <input
+              type="text"
+              value={instruction}
+              onChange={(e) => setInstruction(e.target.value)}
+              placeholder="Optional regeneration guidance..."
+              className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-sm"
+            />
+            <div className="flex justify-end gap-2 border-t border-[var(--line)] pt-3">
+              <Button variant="secondary" onClick={() => setRegenModalOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                variant="primary"
+                disabled={busy}
+                onClick={() => void handleGenerate({ preserveUserEdits: preserveEdits })}
+              >
+                <RefreshCw size={13} /> {busy ? "Regenerating…" : "Confirm 1 unit & Regenerate"}
+              </Button>
+            </div>
+          </div>
+        </Modal>
       </div>
       )}
     </RequireCap>
