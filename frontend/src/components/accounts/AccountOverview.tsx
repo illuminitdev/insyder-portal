@@ -14,6 +14,7 @@ import {
   Globe,
   History,
   Inbox,
+  Info,
   ListChecks,
   Lock,
   Mail,
@@ -27,8 +28,8 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import type { ReactNode } from "react";
-import type { Brief, EvidenceItem, Signal } from "../../lib/api/accounts";
+import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { getSignalOpportunities, type Brief, type EvidenceItem, type Signal, type SignalOpportunity } from "../../lib/api/accounts";
 import type { Contact } from "../../lib/api/contacts";
 import { CRM_PROVIDER_LABELS, type CrmAccountStatus } from "../../lib/api/crm";
 import { formatMoney, OPPORTUNITY_STAGE_LABELS, type Opportunity } from "../../lib/api/opportunities";
@@ -445,12 +446,141 @@ export function AccountTabs({
 
 type SignalItem = { evidence: EvidenceItem; signal: Signal | undefined };
 
+/** AI product matches for the signals on screen; `failed` offers a retry instead of a guess */
+function useSignalOpportunities(accountId: string, workspaceId: string, evidenceIds: string[], enabled: boolean) {
+  const [found, setFound] = useState<Record<string, SignalOpportunity>>({});
+  const [loading, setLoading] = useState(true);
+  const [attempt, setAttempt] = useState(0);
+  const ids = evidenceIds.join(",");
+  useEffect(() => {
+    if (!enabled || !ids) return;
+    let stale = false;
+    setLoading(true);
+    getSignalOpportunities(accountId, workspaceId, ids.split(","))
+      .then((r) => {
+        if (!stale) setFound(r.opportunities);
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (!stale) setLoading(false);
+      });
+    return () => {
+      stale = true;
+    };
+  }, [accountId, workspaceId, ids, enabled, attempt]);
+  const retry = useCallback(() => setAttempt((n) => n + 1), []);
+  return { found, loading, retry };
+}
+
+/** (i) icon that shows the reason on hover, or on click (also Enter), which keeps it open */
+function ReasonInfo({ reason }: { reason: string }) {
+  const [hovered, setHovered] = useState(false);
+  const [pinned, setPinned] = useState(false);
+  const ref = useRef<HTMLSpanElement>(null);
+  const id = useId();
+  const open = hovered || pinned;
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => {
+      setPinned(false);
+      setHovered(false);
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") close();
+    };
+    const onPointer = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) close();
+    };
+    document.addEventListener("keydown", onKey);
+    document.addEventListener("pointerdown", onPointer);
+    return () => {
+      document.removeEventListener("keydown", onKey);
+      document.removeEventListener("pointerdown", onPointer);
+    };
+  }, [open]);
+
+  return (
+    <span
+      ref={ref}
+      className="relative ml-1.5 inline-flex align-middle"
+      // Touch has no hover: there a tap only toggles the click state
+      onPointerEnter={(e) => e.pointerType === "mouse" && setHovered(true)}
+      onPointerLeave={(e) => e.pointerType === "mouse" && setHovered(false)}
+    >
+      <button
+        type="button"
+        aria-label="Why?"
+        aria-expanded={open}
+        aria-describedby={open ? id : undefined}
+        onClick={() => setPinned((p) => !p)}
+        onBlur={() => setPinned(false)}
+        className="rounded-full text-[var(--muted)] hover:text-[var(--brand-active)]"
+      >
+        <Info size={16} aria-hidden />
+      </button>
+      {open ? (
+        // The padding bridges the gap to the icon, so moving the mouse onto the window keeps it open
+        <span id={id} role="tooltip" className="absolute right-0 bottom-full z-20 w-max max-w-[min(280px,60vw)] pb-2 sm:right-auto sm:left-1/2 sm:-translate-x-1/2">
+          <span className="block rounded-[10px] border border-[var(--line)] bg-white px-3.5 py-2.5 text-left text-[13px] leading-relaxed text-[var(--foreground)] shadow-[0_10px_30px_-10px_rgba(13,27,42,0.35)]">
+            {reason}
+          </span>
+        </span>
+      ) : null}
+    </span>
+  );
+}
+
+function OpportunityBox({
+  opportunity,
+  loading,
+  onRetry,
+}: {
+  opportunity: SignalOpportunity | null;
+  loading: boolean;
+  onRetry?: () => void;
+}) {
+  return (
+    <div className="mt-4 rounded-[12px] border border-[var(--brand)]/20 bg-white px-4 py-3.5" aria-live="polite">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-[0.1em] text-[var(--brand-active)]">
+          <Target size={13} aria-hidden /> Opportunity
+        </span>
+        {opportunity?.productName ? (
+          <span className="rounded-full bg-[var(--brand-tint)] px-3 py-0.5 text-[12.5px] font-semibold text-[var(--brand-active)]">
+            {opportunity.productName}
+          </span>
+        ) : null}
+      </div>
+      {opportunity ? (
+        <p
+          className={`mt-1.5 text-[14.5px] leading-relaxed ${opportunity.angle ? "text-[var(--foreground)]" : "text-[var(--plum)]"}`}
+        >
+          {opportunity.angle ?? "No clear product fit for this signal."}
+          {opportunity.reason ? <ReasonInfo reason={opportunity.reason} /> : null}
+        </p>
+      ) : loading ? (
+        <p className="mt-1.5 text-[14.5px] text-[var(--muted)]">Checking which of your products fits…</p>
+      ) : (
+        <p className="mt-1.5 text-[14.5px] text-[var(--muted)]">
+          Couldn&apos;t check your products for this signal.{" "}
+          <button type="button" onClick={onRetry} className="font-semibold text-[var(--brand-active)] hover:underline">
+            Try again
+          </button>
+        </p>
+      )}
+    </div>
+  );
+}
+
 export function SignalsPanel({
   brief,
+  workspaceId,
   limit,
   onOpenEvidence,
 }: {
   brief: Brief;
+  workspaceId: string;
   limit?: number;
   onOpenEvidence: () => void;
 }) {
@@ -461,6 +591,8 @@ export function SignalsPanel({
       (b.evidence.eventDate ?? b.evidence.discoveredAt).localeCompare(a.evidence.eventDate ?? a.evidence.discoveredAt),
     );
   const shown = limit ? items.slice(0, limit) : items;
+  const usesAi = brief.opportunityMatching === "ai";
+  const matches = useSignalOpportunities(brief.account.id, workspaceId, shown.map((s) => s.evidence.id), usesAi);
   const reviewed = brief.evidence.filter((e) => e.reviewedAt).length;
   const kindTone = new Map<string, number>();
 
@@ -517,20 +649,10 @@ export function SignalsPanel({
                     </div>
                     <h3 className="mt-2.5 text-[18px] font-semibold leading-snug tracking-[-0.01em] sm:text-[20px]">{title}</h3>
                     {body ? <p className="mt-2 text-[15px] leading-relaxed text-[var(--plum)]">{body}</p> : null}
-                    {e.opportunity ? (
-                      <div className="mt-4 rounded-[12px] border border-[var(--brand)]/20 bg-white px-4 py-3.5">
-                        <div className="flex flex-wrap items-center justify-between gap-2">
-                          <span className="inline-flex items-center gap-1.5 text-[11.5px] font-bold uppercase tracking-[0.1em] text-[var(--brand-active)]">
-                            <Target size={13} aria-hidden /> Opportunity
-                          </span>
-                          <span className="rounded-full bg-[var(--brand-tint)] px-3 py-0.5 text-[12.5px] font-semibold text-[var(--brand-active)]">
-                            {e.opportunity.productName}
-                          </span>
-                        </div>
-                        <p className="mt-1.5 text-[14.5px] leading-relaxed text-[var(--foreground)]">
-                          {e.opportunity.angle}
-                        </p>
-                      </div>
+                    {usesAi ? (
+                      <OpportunityBox opportunity={matches.found[e.id] ?? null} loading={matches.loading} onRetry={matches.retry} />
+                    ) : e.opportunity ? (
+                      <OpportunityBox opportunity={e.opportunity} loading={false} />
                     ) : null}
                     <div className="mt-4 flex flex-wrap items-center gap-x-6 gap-y-2 rounded-[12px] bg-white px-4 py-3 text-[14px]">
                       {e.reviewedAt ? (

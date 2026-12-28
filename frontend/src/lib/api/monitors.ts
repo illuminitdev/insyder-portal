@@ -23,6 +23,11 @@ export type ChangeEvent = {
   workspaceId: string;
   monitorId: string;
   accountId: string | null;
+  /** The account this news is about, also when the monitor did not link it itself */
+  account?: { id: string; name: string } | null;
+  /** The account's name, or the employer named in a job ad; null for general news */
+  companyName?: string | null;
+  sourceUrl?: string | null;
   dedupeKey: string;
   title: string;
   detail: string | null;

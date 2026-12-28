@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { authenticateRequired } from "../../middleware/authenticate.js";
-import { loadMembership, requireCap } from "../../middleware/requireMembership.js";
+import { withCompanies } from "../../services/changeEventCompany.js";
+import { accountScope, loadMembership, requireCap } from "../../middleware/requireMembership.js";
 import {
   createMonitorFromAccounts,
   createMonitorFromPlaybook,
@@ -132,7 +133,7 @@ export async function monitorsRoutes(app: FastifyInstance) {
       const m = await loadMembership(req, workspaceId);
       requireCap(m, "view_accounts");
       const events = await listChangeEvents(workspaceId, monitorId);
-      return { changeEvents: events };
+      return { changeEvents: await withCompanies(events, m.workspaceId, accountScope(m)) };
     },
   );
 }

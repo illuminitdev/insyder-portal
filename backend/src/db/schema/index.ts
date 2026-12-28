@@ -26,3 +26,4 @@ export * from "./opportunityPlans.js";
 export * from "./buyingCommittee.js";
 export * from "./competitors.js";
 export * from "./resources.js";
+export * from "./signalOpportunities.js";

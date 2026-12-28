@@ -1,4 +1,4 @@
-import { and, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { getDb } from "../../db/client.js";
 import {
   accountIdentities,
@@ -20,6 +20,7 @@ import {
   type NormalizedDiscovery,
   type ResearchFilters,
   type ResearchMode,
+  type SkippedCompanies,
   type WebsetStarted,
 } from "../../providers/research/types.js";
 import { reconcileUsage, refundResearchBudget } from "../../services/budget.js";
@@ -31,10 +32,11 @@ import { persistNormalizedEvidence } from "../../services/evidence.js";
 import { activeSuppressionSet, isSuppressed } from "../../services/suppressions.js";
 import { newId } from "../../utils/ids.js";
 import { companyDomain, companyNameKey, normalizeDomain } from "../../utils/normalize.js";
+import { makeCompanyCheck } from "../../services/companyCheck.js";
 import { findCompanyDomain, looksLikeNotACompany } from "../../services/companyWebsite.js";
 import { redactString } from "../../utils/redact.js";
 
-type FetchedResult = { stage: "fetched"; providerRunId: string; items: NormalizedEvidenceItem[] };
+type FetchedResult = { stage: "fetched"; providerRunId: string; items: NormalizedEvidenceItem[]; skipped?: SkippedCompanies };
 /** Webset runs store the started list before waiting, so a retry resumes it instead of building a second one */
 type WebsetStage = { stage: "webset_started" } & WebsetStarted;
 
@@ -139,29 +141,24 @@ export async function handleResearchRun(
         .limit(1);
       const offerExclusions = offer ? (JSON.parse(offer.exclusionsJson) as string[]) : [];
       const suppressed = await activeSuppressionSet(run.workspaceId);
-      const existingDomains =
-        mode === "discovery" || mode === "webset"
-          ? (
-              await db
-                .select({ domain: accounts.domain })
-                .from(accounts)
-                .where(
-                  and(
-                    eq(accounts.workspaceId, run.workspaceId),
-                    eq(accounts.tenantId, run.tenantId),
-                    isNull(accounts.mergedIntoId),
-                  ),
-                )
-            )
-              .map((a) => normalizeDomain(a.domain))
-              .filter((d): d is string => Boolean(d))
-          : [];
+      const findsNewCompanies = mode === "discovery" || mode === "webset";
+      // Merged-away accounts count too: their old name or website must not come back as a new lead
+      const known = findsNewCompanies
+        ? await db
+            .select({ name: accounts.name, domain: accounts.domain })
+            .from(accounts)
+            .where(and(eq(accounts.workspaceId, run.workspaceId), eq(accounts.tenantId, run.tenantId)))
+        : [];
+      const blockedDomains = [...suppressed].filter((v) => !v.includes("@"));
+      const checkCompany = findsNewCompanies
+        ? makeCompanyCheck({ known, blocked: [...offerExclusions, ...blockedDomains] })
+        : undefined;
       filters.excludeDomains = [
         ...new Set([
           ...(filters.excludeDomains ?? []),
           ...offerExclusions.map((e) => normalizeDomain(e)).filter((d): d is string => Boolean(d)),
-          ...[...suppressed].filter((v) => !v.includes("@")),
-          ...existingDomains,
+          ...blockedDomains,
+          ...known.map((a) => normalizeDomain(a.domain)).filter((d): d is string => Boolean(d)),
         ]),
       ];
 
@@ -170,7 +167,7 @@ export async function handleResearchRun(
       if (mode === "webset") {
         // Plans without Websets get the list built from web searches instead
         const searchList = provider.buildListFromSearch
-          ? () => provider.buildListFromSearch!(run.query, filters, run.budgetReserved)
+          ? () => provider.buildListFromSearch!(run.query, filters, run.budgetReserved, checkCompany)
           : null;
         const hasWebsets = Boolean(provider.startWebset && provider.collectWebset);
         if (!hasWebsets && !searchList) {
@@ -181,7 +178,16 @@ export async function handleResearchRun(
         let useSearch = !hasWebsets || Boolean(filters.websetId?.startsWith(SEARCH_LIST_PREFIX) && searchList);
         if (!started && !useSearch) {
           try {
-            started = await provider.startWebset!(run.query, filters, run.budgetReserved);
+            filters.excludeWebsetIds = await earlierWebsetIds(run, filters.websetId);
+            try {
+              started = await provider.startWebset!(run.query, filters, run.budgetReserved);
+            } catch (err) {
+              // An earlier list may have been deleted at the provider: known companies are still filtered out afterwards
+              const refused =
+                err instanceof NormalizedProviderError && ["provider_bad_request", "provider_error"].includes(err.code);
+              if (!refused || !filters.excludeWebsetIds.length) throw err;
+              started = await provider.startWebset!(run.query, { ...filters, excludeWebsetIds: [] }, run.budgetReserved);
+            }
           } catch (err) {
             if (!(searchList && err instanceof NormalizedProviderError && err.code === "provider_plan")) throw err;
             useSearch = true;
@@ -197,13 +203,18 @@ export async function handleResearchRun(
               .where(eq(researchRuns.id, run.id));
           }
         }
-        discovery = started ? await provider.collectWebset!(started, filters) : await searchList!();
+        discovery = started ? await provider.collectWebset!(started, filters, checkCompany) : await searchList!();
       } else {
-        discovery = await provider.discover(run.query, filters, run.budgetReserved, mode);
+        discovery = await provider.discover(run.query, filters, run.budgetReserved, mode, checkCompany);
       }
       const usage = await provider.reportUsage(discovery, run.budgetReserved);
 
-      fetched = { stage: "fetched", providerRunId: discovery.providerRunId, items: discovery.items };
+      fetched = {
+        stage: "fetched",
+        providerRunId: discovery.providerRunId,
+        items: discovery.items,
+        ...(discovery.skipped ? { skipped: discovery.skipped } : {}),
+      };
       await db.insert(providerUsage).values({
         id: newId("pug"),
         tenantId: run.tenantId,
@@ -227,7 +238,7 @@ export async function handleResearchRun(
 
     let summary: Record<string, unknown>;
     if (mode === "discovery" || mode === "similar" || mode === "webset") {
-      summary = await accountsFromSignals(run, fetched.items, mode);
+      summary = await accountsFromSignals(run, fetched.items, mode, fetched.skipped);
     } else if (run.accountId) {
       const result = await persistNormalizedEvidence({
         tenantId: run.tenantId,
@@ -370,6 +381,7 @@ async function accountsFromSignals(
   run: typeof researchRuns.$inferSelect,
   items: NormalizedEvidenceItem[],
   mode: "discovery" | "similar" | "webset" = "discovery",
+  skipped: SkippedCompanies = { known: 0, blocked: 0, unmatched: 0 },
 ) {
   const db = getDb();
   const suppressed = await activeSuppressionSet(run.workspaceId);
@@ -410,10 +422,11 @@ async function accountsFromSignals(
 
   type Group = Known & { isNew: boolean; review: boolean; items: NormalizedEvidenceItem[] };
   const groups = new Map<string, Group>();
-  let unmatched = 0;
-  let skippedSuppressed = 0;
+  // Start from what the provider already left out
+  let unmatched = skipped.unmatched;
+  let skippedSuppressed = skipped.blocked;
   let skippedDismissed = 0;
-  let skippedExisting = 0;
+  let skippedExisting = skipped.known;
   // New accounts join the playbook the run was made with
   const runPlaybookKey = await playbookKeyOfRun(run);
 
@@ -585,8 +598,32 @@ async function accountsFromSignals(
     skippedSuppressed,
     skippedDismissed,
     skippedExisting,
-    noResults: items.length === 0,
+    noResults: items.length === 0 && !skipped.known && !skipped.blocked && !skipped.unmatched,
   };
+}
+
+const MAX_EXCLUDED_WEBSETS = 20;
+
+/** Lists this workspace built before, newest first, so a new list doesn't return the same companies. */
+async function earlierWebsetIds(run: typeof researchRuns.$inferSelect, current?: string): Promise<string[]> {
+  const rows = await getDb()
+    .select({ websetId: researchRuns.providerRunId })
+    .from(researchRuns)
+    .where(
+      and(
+        eq(researchRuns.workspaceId, run.workspaceId),
+        eq(researchRuns.tenantId, run.tenantId),
+        eq(researchRuns.mode, "webset"),
+        eq(researchRuns.status, "completed"),
+        ne(researchRuns.id, run.id),
+      ),
+    )
+    .orderBy(desc(researchRuns.createdAt))
+    .limit(100);
+  const ids = rows
+    .map((r) => r.websetId)
+    .filter((id): id is string => Boolean(id) && !id!.startsWith(SEARCH_LIST_PREFIX) && id !== current);
+  return [...new Set(ids)].slice(0, MAX_EXCLUDED_WEBSETS);
 }
 
 const WEBSITE_LOOKUP_LIMIT = 25;
