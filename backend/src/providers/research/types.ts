@@ -15,7 +15,15 @@ export type ResearchFilters = {
   requiredPhrase?: string;
   /** Webset mode: refresh this existing list instead of creating a new one */
   websetId?: string;
+  /** Webset mode: earlier lists whose companies must not be returned again */
+  excludeWebsetIds?: string[];
 };
+
+/** Is a company named by a result new to the workspace? "unmatched" = names no usable company. */
+export type CompanyCheck = (company: { name: string | null; website: string | null }) => "new" | "known" | "blocked" | "unmatched";
+
+/** What a search for new companies left out: companies, except `unmatched`, which counts articles */
+export type SkippedCompanies = { known: number; blocked: number; unmatched: number };
 
 /**
  * account = research one known company; discovery = find candidate companies;
@@ -84,6 +92,8 @@ export type NormalizedDiscovery = {
   providerRunId: string;
   items: NormalizedEvidenceItem[];
   rawCount: number;
+  /** Set when a company check was given: `items` then holds new companies only */
+  skipped?: SkippedCompanies;
 };
 
 export type NormalizedSources = {
@@ -103,6 +113,8 @@ export interface ResearchProvider {
     filters: ResearchFilters,
     budget: number,
     mode?: ResearchMode,
+    /** Discovery: keep searching (within limits) until `budget` new companies are found */
+    checkCompany?: CompanyCheck,
   ): Promise<NormalizedDiscovery>;
   retrieve(sourceReferences: string[]): Promise<NormalizedSources>;
   normalize(raw: unknown, requestRef?: string): NormalizedEvidenceItem[];
@@ -136,9 +148,14 @@ export interface ResearchProvider {
   /** Optional: start building a company list, or add a search to an existing one */
   startWebset?(query: string, filters: ResearchFilters, count: number): Promise<WebsetStarted>;
   /** Optional: wait for the list to finish and return the companies it added since startedAt */
-  collectWebset?(started: WebsetStarted, filters: ResearchFilters): Promise<NormalizedDiscovery>;
+  collectWebset?(started: WebsetStarted, filters: ResearchFilters, checkCompany?: CompanyCheck): Promise<NormalizedDiscovery>;
   /** Optional: build a company list from web searches, for plans without list building (Websets) */
-  buildListFromSearch?(query: string, filters: ResearchFilters, count: number): Promise<NormalizedDiscovery>;
+  buildListFromSearch?(
+    query: string,
+    filters: ResearchFilters,
+    count: number,
+    checkCompany?: CompanyCheck,
+  ): Promise<NormalizedDiscovery>;
 }
 
 /** providerRunId prefix of a list built by search, so a refresh searches again instead of using Websets */

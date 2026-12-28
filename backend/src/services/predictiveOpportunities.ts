@@ -4,6 +4,7 @@ import {
   accounts,
   competitors,
   evidence,
+  playbookVersions,
   predictiveOpportunities,
   predictiveOpportunityActivities,
   predictiveOpportunityEvidence,
@@ -11,12 +12,14 @@ import {
   researchRuns,
   sources,
   supplierRecords,
+  tasks,
+  users,
   workspaces,
   type PredictiveFactorBreakdown,
   type PredictiveScoreBand,
   type PredictiveStage,
 } from "../db/schema/index.js";
-import { conflict, notFound, validationError } from "../utils/errors.js";
+import { conflict, notFound, unprocessable } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
 import { shouldInferReplacementOpportunity } from "./competitors.js";
 
@@ -127,9 +130,11 @@ export function scorePredictiveOpportunity(input: {
   const supportingSet = new Set(input.playbook.supportingEventTypes.map((s) => s.toLowerCase()));
 
   const hasPrimary = selectedPerOrigin.some((c) => c.eventType.toLowerCase() === primaryType);
-  const hasSupporting = selectedPerOrigin.some(
-    (c) => supportingSet.has(c.eventType.toLowerCase()) || c.eventType.toLowerCase() !== primaryType,
-  );
+  const hasSupporting = selectedPerOrigin.some((c) => {
+    const t = c.eventType.toLowerCase();
+    if (t === primaryType) return false;
+    return supportingSet.size > 0 ? supportingSet.has(t) : true;
+  });
   const distinctTypes = new Set(selectedPerOrigin.map((c) => c.eventType.toLowerCase()));
 
   if (!hasPrimary || !hasSupporting || distinctTypes.size < 2) {
@@ -512,6 +517,9 @@ export async function listPredictiveOpportunities(
     );
 
   const oppIds = rows.map((r) => r.opp.id);
+  const ownerIds = Array.from(
+    new Set(rows.map((r) => r.opp.ownerId).filter((id): id is string => Boolean(id))),
+  );
   const evMap = new Map<
     string,
     Array<{
@@ -528,14 +536,44 @@ export async function listPredictiveOpportunities(
       excerpt: string | null;
     }>
   >();
+  const revMap = new Map<
+    string,
+    Array<{ id: string; score: number; ruleVersion: string; computedAt: string }>
+  >();
+  const actMap = new Map<
+    string,
+    Array<{ id: string; kind: string; note: string | null; actorId: string; createdAt: string }>
+  >();
+
+  const [ownerMap] = await Promise.all([
+    ownerIds.length
+      ? db
+          .select({ id: users.id, name: users.name })
+          .from(users)
+          .where(inArray(users.id, ownerIds))
+          .then((uRows) => new Map(uRows.map((u) => [u.id, u.name])))
+      : Promise.resolve(new Map<string, string>()),
+  ]);
 
   if (oppIds.length > 0) {
-    const linked = await db
-      .select({ link: predictiveOpportunityEvidence, ev: evidence, src: sources })
-      .from(predictiveOpportunityEvidence)
-      .innerJoin(evidence, eq(predictiveOpportunityEvidence.evidenceId, evidence.id))
-      .innerJoin(sources, eq(evidence.sourceId, sources.id))
-      .where(inArray(predictiveOpportunityEvidence.predictiveOpportunityId, oppIds));
+    const [linked, revRows, actRows] = await Promise.all([
+      db
+        .select({ link: predictiveOpportunityEvidence, ev: evidence, src: sources })
+        .from(predictiveOpportunityEvidence)
+        .innerJoin(evidence, eq(predictiveOpportunityEvidence.evidenceId, evidence.id))
+        .innerJoin(sources, eq(evidence.sourceId, sources.id))
+        .where(inArray(predictiveOpportunityEvidence.predictiveOpportunityId, oppIds)),
+      db
+        .select()
+        .from(predictiveOpportunityRevisions)
+        .where(inArray(predictiveOpportunityRevisions.predictiveOpportunityId, oppIds))
+        .orderBy(desc(predictiveOpportunityRevisions.createdAt)),
+      db
+        .select()
+        .from(predictiveOpportunityActivities)
+        .where(inArray(predictiveOpportunityActivities.predictiveOpportunityId, oppIds))
+        .orderBy(desc(predictiveOpportunityActivities.createdAt)),
+    ]);
 
     for (const { link, ev, src } of linked) {
       const list = evMap.get(link.predictiveOpportunityId) ?? [];
@@ -553,6 +591,29 @@ export async function listPredictiveOpportunities(
         excerpt: ev.excerpt,
       });
       evMap.set(link.predictiveOpportunityId, list);
+    }
+
+    for (const rev of revRows) {
+      const list = revMap.get(rev.predictiveOpportunityId) ?? [];
+      list.push({
+        id: rev.id,
+        score: rev.score,
+        ruleVersion: rev.ruleVersion,
+        computedAt: rev.createdAt.toISOString(),
+      });
+      revMap.set(rev.predictiveOpportunityId, list);
+    }
+
+    for (const act of actRows) {
+      const list = actMap.get(act.predictiveOpportunityId) ?? [];
+      list.push({
+        id: act.id,
+        kind: act.kind,
+        note: act.note,
+        actorId: act.actorId,
+        createdAt: act.createdAt.toISOString(),
+      });
+      actMap.set(act.predictiveOpportunityId, list);
     }
   }
 
@@ -577,8 +638,11 @@ export async function listPredictiveOpportunities(
       contraryEvidence: opp.contraryEvidenceJson ?? [],
       nextStep: opp.nextStep,
       ownerId: opp.ownerId,
+      ownerName: opp.ownerId ? ownerMap.get(opp.ownerId) ?? null : null,
       estimate:
-        opp.estimateAmount !== null && opp.estimateBasis && opp.estimateLabel
+        (opp.estimateAmount !== null || opp.buyingWindow !== null) &&
+        opp.estimateBasis &&
+        opp.estimateLabel
           ? {
               amount: opp.estimateAmount,
               currency: opp.estimateCurrency ?? "GBP",
@@ -588,6 +652,8 @@ export async function listPredictiveOpportunities(
             }
           : null,
       evidenceSummaries: evMap.get(opp.id) ?? [],
+      revisions: revMap.get(opp.id) ?? [],
+      activities: actMap.get(opp.id) ?? [],
       version: opp.version,
     })),
   };
@@ -638,7 +704,7 @@ export async function reviewPredictiveOpportunity(input: {
   }
 
   if (input.decision === "dismiss" && !input.reason?.trim()) {
-    throw validationError("Dismissal reason is required.");
+    throw unprocessable("Dismissal reason is required.");
   }
 
   const now = new Date();
@@ -676,6 +742,26 @@ export async function reviewPredictiveOpportunity(input: {
     note: `${input.decision}${input.reason ? `: ${input.reason}` : ""}`,
     actorId: input.actorId,
   });
+
+  if (input.decision === "request_research") {
+    await db
+      .insert(tasks)
+      .values({
+        id: newId(),
+        tenantId: opp.tenantId,
+        workspaceId: input.workspaceId,
+        accountId: opp.accountId,
+        type: "research",
+        ownerUserId: input.ownerId ?? opp.ownerId ?? input.actorId,
+        instruction:
+          input.reason?.trim() ||
+          `Research requested for predictive opportunity (${opp.playbookId}): verify supporting sources and unknowns.`,
+        status: "open",
+        idempotencyKey: `opp_research:${opp.id}:${opp.version}`,
+        createdBy: input.actorId,
+      })
+      .onConflictDoNothing();
+  }
 
   return updated;
 }
@@ -743,7 +829,7 @@ export async function updatePredictiveEstimate(input: {
 
   const hasBuyingWindow = input.buyingWindow !== undefined && Boolean(input.buyingWindow?.trim());
   if ((input.estimateAmount !== null || hasBuyingWindow) && (!input.estimateBasis?.trim() || !input.estimateLabel)) {
-    throw validationError("Amount and buying window require both a basis and an estimate/confirmed label.");
+    throw unprocessable("Amount and buying window require both a basis and an estimate/confirmed label.");
   }
 
   const hasEstimateOrWindow = input.estimateAmount !== null || hasBuyingWindow;
@@ -779,6 +865,77 @@ export async function deletePredictiveOpportunity(workspaceId: string, opportuni
 }
 
 /**
+ * Recomputes all configured playbooks/offers for a workspace (used on evidence/supplier change & daily cron).
+ */
+export async function recomputeWorkspaceOpportunities(input: {
+  tenantId: string;
+  workspaceId: string;
+  userId: string;
+  now?: Date;
+}) {
+  const db = getDb();
+  const [existingOpps, wsPlaybooks] = await Promise.all([
+    db
+      .select({ offerId: predictiveOpportunities.offerId, playbookId: predictiveOpportunities.playbookId })
+      .from(predictiveOpportunities)
+      .where(eq(predictiveOpportunities.workspaceId, input.workspaceId)),
+    db
+      .select({
+        templateKey: playbookVersions.templateKey,
+        rulesJson: playbookVersions.rulesJson,
+      })
+      .from(playbookVersions)
+      .where(eq(playbookVersions.workspaceId, input.workspaceId)),
+  ]);
+
+  const seenCombos = new Map<string, Partial<PlaybookRuleInput>>();
+  for (const pb of wsPlaybooks) {
+    try {
+      const rules = JSON.parse(pb.rulesJson) as {
+        offerId?: string;
+        primaryEventType?: string;
+        supportingEventTypes?: string[];
+        industries?: string[];
+      };
+      const offerId = rules.offerId || "default";
+      const key = `${offerId}::${pb.templateKey}`;
+      if (!seenCombos.has(key)) {
+        seenCombos.set(key, {
+          offerId,
+          playbookId: pb.templateKey,
+          primaryEventType: rules.primaryEventType,
+          supportingEventTypes: rules.supportingEventTypes,
+          targetIndustries: rules.industries?.length ? rules.industries : undefined,
+        });
+      }
+    } catch {
+      // ignore malformed rulesJson
+    }
+  }
+
+  for (const row of existingOpps) {
+    const key = `${row.offerId}::${row.playbookId}`;
+    if (!seenCombos.has(key)) {
+      seenCombos.set(key, { offerId: row.offerId, playbookId: row.playbookId });
+    }
+  }
+
+  if (seenCombos.size === 0) {
+    seenCombos.set("default::infrastructure", { offerId: "default", playbookId: "infrastructure" });
+  }
+
+  for (const playbook of seenCombos.values()) {
+    await runOpportunityDetection({
+      tenantId: input.tenantId,
+      workspaceId: input.workspaceId,
+      userId: input.userId,
+      playbook,
+      now: input.now,
+    });
+  }
+}
+
+/**
  * §02.1: Daily recomputation across active workspaces with evidence or supplier signals.
  */
 export async function runDailyOpportunityRecompute(now = new Date()) {
@@ -802,7 +959,7 @@ export async function runDailyOpportunityRecompute(now = new Date()) {
       .limit(1);
     if (!hasEv && !hasOpp) continue;
 
-    await runOpportunityDetection({
+    await recomputeWorkspaceOpportunities({
       tenantId: ws.tenantId,
       workspaceId: ws.id,
       userId: "system_daily_recompute",

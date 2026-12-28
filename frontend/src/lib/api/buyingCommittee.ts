@@ -27,9 +27,12 @@ export type CommitteeMemberRow = {
   influence: CommitteeInfluenceLevel;
   influenceRationale: string | null;
   lastInteractionAt: string | null;
+  sourceDate: string | null;
   nextAction: string | null;
   evidenceIdsJson: string[];
   humanLocked: boolean;
+  verifiedBy: string | null;
+  verifiedAt: string | null;
   verificationNote: string | null;
   employerChanged: boolean;
 };
@@ -41,6 +44,7 @@ export type CommitteeRelationshipRow = {
   kind: CommitteeRelationshipKind;
   confidence: CommitteeRelationshipConfidence;
   note: string | null;
+  evidenceIdsJson?: string[];
 };
 
 export type BuyingCommitteeResponse = {
@@ -50,7 +54,8 @@ export type BuyingCommitteeResponse = {
     accountName: string;
     stage: string;
     score: number;
-  };
+  } | null;
+  account?: { id: string; name: string };
   roles: CommitteeRoleRow[];
   members: CommitteeMemberRow[];
   relationships: CommitteeRelationshipRow[];
@@ -60,6 +65,7 @@ export type BuyingCommitteeResponse = {
     ratio: number | null;
     display: string;
   };
+  conflicts?: Array<{ roleKey: string; message: string }>;
   suppressedCount: number;
   availableContacts: Array<{
     id: string;
@@ -71,9 +77,22 @@ export type BuyingCommitteeResponse = {
   }>;
 };
 
+function makeIdempotencyKey(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function getBuyingCommittee(workspaceId: string, opportunityId: string) {
   return api<BuyingCommitteeResponse>(
     `/v1/opportunities/${encodeURIComponent(opportunityId)}/committee?workspaceId=${encodeURIComponent(workspaceId)}`,
+  );
+}
+
+export function getBuyingCommitteeByAccount(workspaceId: string, accountId: string) {
+  return api<BuyingCommitteeResponse>(
+    `/v1/accounts/${encodeURIComponent(accountId)}/committee?workspaceId=${encodeURIComponent(workspaceId)}`,
   );
 }
 
@@ -82,6 +101,7 @@ export function suggestBuyingCommittee(workspaceId: string, opportunityId: strin
     `/v1/opportunities/${encodeURIComponent(opportunityId)}/committee/suggest`,
     {
       method: "POST",
+      headers: { "idempotency-key": makeIdempotencyKey("bc_suggest") },
       body: JSON.stringify({ workspaceId }),
     },
   );
@@ -96,6 +116,7 @@ export function updateBuyingCommittee(
     `/v1/opportunities/${encodeURIComponent(opportunityId)}/committee`,
     {
       method: "PATCH",
+      headers: { "idempotency-key": makeIdempotencyKey("bc_patch") },
       body: JSON.stringify({ workspaceId, ...patch }),
     },
   );
@@ -106,6 +127,7 @@ export function createCommitteeGapTask(workspaceId: string, opportunityId: strin
     `/v1/opportunities/${encodeURIComponent(opportunityId)}/committee/gap-task`,
     {
       method: "POST",
+      headers: { "idempotency-key": makeIdempotencyKey("bc_task") },
       body: JSON.stringify({ workspaceId, roleKey }),
     },
   );
@@ -121,6 +143,7 @@ export function createCommitteeGapQuestion(
     `/v1/opportunities/${encodeURIComponent(opportunityId)}/committee/gap-question`,
     {
       method: "POST",
+      headers: { "idempotency-key": makeIdempotencyKey("bc_question") },
       body: JSON.stringify({ workspaceId, roleKey, question }),
     },
   );

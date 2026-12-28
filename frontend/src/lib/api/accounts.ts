@@ -11,6 +11,8 @@ export type Account = {
   acceptanceState: string;
   fitScore: number | null;
   ownerUserId: string | null;
+  /** Set by the account list: who has the task on this account (null = not assigned) */
+  assignedToName?: string | null;
   version: number;
   updatedAt: string;
   /** Set by the account list: at least one evidence item carries an event date */
@@ -39,11 +41,22 @@ export function generateWhyNow(accountId: string, workspaceId: string) {
   );
 }
 
+/** What to sell on a signal; the names are null when no product clearly fits it */
 export type SignalOpportunity = {
-  productName: string;
+  productName: string | null;
   productDescription: string | null;
-  angle: string;
+  angle: string | null;
+  /** AI matching: why the product fits, or why none does */
+  reason?: string | null;
 };
+
+/** AI product match per signal, by evidence id. Saved ones return at once; new ones take a few seconds. */
+export function getSignalOpportunities(accountId: string, workspaceId: string, evidenceIds: string[]) {
+  return api<{ opportunities: Record<string, SignalOpportunity> }>(
+    `/v1/workspaces/${workspaceId}/accounts/${accountId}/signal-opportunities`,
+    { method: "POST", body: JSON.stringify({ evidenceIds }) },
+  );
+}
 
 export type EvidenceItem = {
   id: string;
@@ -107,6 +120,8 @@ export type Brief = {
   account: Account & { legalName: string | null };
   owner: { id: string; name: string } | null;
   eventWindowDays: number;
+  /** "ai": opportunities are fetched separately; "off": no products are set up in Settings */
+  opportunityMatching?: "ai" | "keywords" | "off";
   evidence: EvidenceItem[];
   signals: Signal[];
   qualification: { id: string; version: number; rationale: string | null } | null;

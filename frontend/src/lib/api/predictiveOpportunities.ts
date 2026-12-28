@@ -28,8 +28,9 @@ export type PredictiveOpportunity = {
   contraryEvidence: string[];
   nextStep: string | null;
   ownerId: string | null;
+  ownerName?: string | null;
   estimate: {
-    amount: number;
+    amount: number | null;
     currency: string;
     basis: string;
     label: string;
@@ -47,6 +48,19 @@ export type PredictiveOpportunity = {
     sourceKind: string;
     originKey: string;
     excerpt: string | null;
+  }>;
+  revisions?: Array<{
+    id: string;
+    score: number;
+    ruleVersion: string;
+    computedAt: string;
+  }>;
+  activities?: Array<{
+    id: string;
+    kind: string;
+    note: string | null;
+    actorId: string;
+    createdAt: string;
   }>;
   version: number;
 };
@@ -115,11 +129,18 @@ export async function logPredictiveActivity(
   workspaceId: string,
   opportunityId: string,
   body: { kind: "meeting" | "buyer_confirmation" | "won" | "lost"; note?: string },
+  idempotencyKey?: string,
 ) {
+  const key =
+    idempotencyKey ??
+    (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? crypto.randomUUID()
+      : `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`);
   return api<{ id: string }>(
     `/v1/opportunities/${encodeURIComponent(opportunityId)}/activities`,
     {
       method: "POST",
+      headers: { "Idempotency-Key": key },
       body: JSON.stringify({ workspaceId, ...body }),
     },
   );

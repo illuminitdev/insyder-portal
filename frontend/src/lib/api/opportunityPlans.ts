@@ -102,6 +102,7 @@ export type OpportunityPlanResponse = {
     createdAt: string;
   }>;
   staleReasons: string[];
+  staleSections?: string[];
   evidenceList: Array<{
     id: string;
     title: string | null;
@@ -126,7 +127,7 @@ export function estimateOpportunityPlan(workspaceId: string, opportunityId: stri
 export function generateOpportunityPlan(
   workspaceId: string,
   opportunityId: string,
-  body: { confirmCost: boolean; instruction?: string },
+  body: { confirmCost: boolean; preserveUserEdits?: boolean; instruction?: string },
   idempotencyKey?: string,
 ) {
   const key =
@@ -168,9 +169,29 @@ export function approveOpportunityPlan(
   );
 }
 
-export function openDraftFromOpportunityPlan(workspaceId: string, planId: string) {
+export function createManualOpportunityPlan(workspaceId: string, opportunityId: string) {
+  return api<OpportunityPlanResponse>(`/v1/opportunities/${encodeURIComponent(opportunityId)}/plans/manual`, {
+    method: "POST",
+    body: JSON.stringify({ workspaceId }),
+  });
+}
+
+export function restoreOpportunityPlanRevision(workspaceId: string, planId: string, revisionId: string) {
+  return api<OpportunityPlanResponse>(`/v1/plans/${encodeURIComponent(planId)}/restore`, {
+    method: "POST",
+    body: JSON.stringify({ workspaceId, revisionId }),
+  });
+}
+
+export function openDraftFromOpportunityPlan(workspaceId: string, planId: string, idempotencyKey?: string) {
+  const key =
+    idempotencyKey ??
+    (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function"
+      ? `draft_plan_${crypto.randomUUID()}`
+      : `draft_plan_${Date.now()}_${Math.random().toString(36).slice(2)}`);
   return api<{ ok: true; draftId: string }>(`/v1/plans/${encodeURIComponent(planId)}/draft`, {
     method: "POST",
+    headers: { "idempotency-key": key },
     body: JSON.stringify({ workspaceId }),
   });
 }

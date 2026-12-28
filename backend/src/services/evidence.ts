@@ -210,6 +210,18 @@ export async function persistNormalizedEvidence(input: {
 
   await flagDateContradictions(input.workspaceId, input.accountId);
 
+  if (created > 0 && !process.env.VITEST) {
+    void import("./predictiveOpportunities.js")
+      .then((m) =>
+        m.recomputeWorkspaceOpportunities({
+          tenantId: input.tenantId,
+          workspaceId: input.workspaceId,
+          userId: "system_evidence_change",
+        }),
+      )
+      .catch(() => undefined);
+  }
+
   return { fitScore: created ? bestScore : null, created, duplicates, explanations };
 }
 

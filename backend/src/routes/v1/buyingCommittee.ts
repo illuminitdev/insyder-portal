@@ -13,11 +13,23 @@ import {
   createCommitteeGapQuestion,
   createCommitteeGapTask,
   getBuyingCommittee,
+  getBuyingCommitteeByAccount,
   suggestBuyingCommittee,
   updateBuyingCommittee,
 } from "../../services/buyingCommittee.js";
-import { validationError } from "../../utils/errors.js";
+import { unprocessable, validationError } from "../../utils/errors.js";
 import { runIdempotent } from "../../utils/idempotency.js";
+
+function parseField<S extends z.ZodTypeAny>(schema: S, data: unknown): z.output<S> {
+  const res = schema.safeParse(data);
+  if (!res.success) {
+    throw unprocessable(
+      res.error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; "),
+      { issues: res.error.issues.map((i) => ({ path: i.path, message: i.message })) },
+    );
+  }
+  return res.data as z.output<S>;
+}
 
 function resolveWorkspaceId(req: FastifyRequest, explicit?: string): string {
   const headerWs = typeof req.headers["x-workspace-id"] === "string" ? req.headers["x-workspace-id"].trim() : "";
@@ -57,6 +69,9 @@ const patchBodySchema = z.object({
       priorities: z.string().trim().max(600).nullable().optional(),
       influence: z.enum(committeeInfluenceLevels).optional(),
       influenceRationale: z.string().trim().max(600).nullable().optional(),
+      lastInteractionAt: z.string().trim().nullable().optional(),
+      sourceDate: z.string().trim().nullable().optional(),
+      evidenceIdsJson: z.array(z.string().trim()).optional(),
       nextAction: z.string().trim().max(400).nullable().optional(),
       verificationNote: z.string().trim().max(400).nullable().optional(),
     })
@@ -70,9 +85,23 @@ const patchBodySchema = z.object({
       priorities: z.string().trim().max(600).nullable().optional(),
       influence: z.enum(committeeInfluenceLevels).optional(),
       influenceRationale: z.string().trim().max(600).nullable().optional(),
+      lastInteractionAt: z.string().trim().nullable().optional(),
+      sourceDate: z.string().trim().nullable().optional(),
+      evidenceIdsJson: z.array(z.string().trim()).optional(),
       nextAction: z.string().trim().max(400).nullable().optional(),
       verificationNote: z.string().trim().max(400).nullable().optional(),
       employerChanged: z.boolean().optional(),
+    })
+    .optional(),
+  replaceMember: z
+    .object({
+      memberId: z.string().trim().min(1),
+      contactId: z.string().trim().nullable().optional(),
+      personName: z.string().trim().min(1).max(160),
+      personTitle: z.string().trim().max(160).nullable().optional(),
+      influence: z.enum(committeeInfluenceLevels).optional(),
+      influenceRationale: z.string().trim().max(600).nullable().optional(),
+      verificationNote: z.string().trim().max(400).nullable().optional(),
     })
     .optional(),
   addRelationship: z
@@ -91,6 +120,14 @@ const patchBodySchema = z.object({
 
 /** Feature 04 — Buying Committee Intelligence routes under /v1/opportunities/:id/committee. */
 export async function buyingCommitteeRoutes(app: FastifyInstance) {
+  app.get("/v1/accounts/:accountId/committee", { preHandler: authenticateRequired }, async (req) => {
+    const { accountId } = z.object({ accountId: z.string().trim().min(1) }).parse(req.params);
+    const wsId = resolveWorkspaceId(req);
+    const m = await loadMembership(req, wsId);
+    requireCap(m, "view_accounts");
+    return getBuyingCommitteeByAccount(wsId, accountId);
+  });
+
   app.get("/v1/opportunities/:id/committee", { preHandler: authenticateRequired }, async (req) => {
     const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
     const wsId = resolveWorkspaceId(req);
@@ -101,7 +138,7 @@ export async function buyingCommitteeRoutes(app: FastifyInstance) {
 
   app.patch("/v1/opportunities/:id/committee", { preHandler: authenticateRequired }, async (req, reply) => {
     const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
-    const body = patchBodySchema.parse(req.body ?? {});
+    const body = parseField(patchBodySchema, req.body ?? {});
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
     requireCap(m, "qualify");

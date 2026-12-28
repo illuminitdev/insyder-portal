@@ -23,6 +23,7 @@ export type MarketFilterState = {
 };
 
 export type CsvImportRowInput = {
+  accountId?: string | null;
   company: string;
   domain?: string | null;
   country?: string | null;
@@ -60,6 +61,7 @@ export type MarketAccountViewRow = {
   growthSignal: string | null;
   customerStatus: string;
   ownerUserId: string | null;
+  ownerName?: string | null;
   fitIndustry: boolean;
   fitSize: boolean;
   highFit: boolean;
@@ -71,6 +73,7 @@ export type MarketAccountViewRow = {
   sourceFreshness: string | null;
   lastEventAt: string | null;
   membershipStatus: string;
+  isAmbiguousSubsidiary?: boolean;
 };
 
 export type MarketAccountsResponse = {
@@ -101,6 +104,13 @@ export type MarketAccountsResponse = {
     monitored: number;
     activeHypotheses: number;
     untouchedHighFit: number;
+  };
+  filterOptions?: {
+    growthSignals: string[];
+    technologies: string[];
+    incumbents: string[];
+    industries: string[];
+    sizeBands: string[];
   };
   annualPotential: {
     eligibleAccounts: number;
@@ -204,15 +214,24 @@ export async function deleteMarket(workspaceId: string, marketId: string) {
   );
 }
 
+function makeIdempotencyKey(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export async function sendMarketAccountsToMonitor(
   workspaceId: string,
   marketId: string,
   accountIds: string[],
+  idempotencyKey = makeIdempotencyKey(),
 ) {
   return api<{ monitorId: string; monitoredCount: number; excludedCount: number }>(
     `/v1/markets/${encodeURIComponent(marketId)}/monitor`,
     {
       method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
       body: JSON.stringify({ workspaceId, accountIds }),
     },
   );
@@ -222,14 +241,37 @@ export async function researchMarketAccounts(
   workspaceId: string,
   marketId: string,
   accountIds: string[],
+  idempotencyKey = makeIdempotencyKey(),
 ) {
   return api<{ jobId: string; researchedCount: number; evidenceCreated: number; excludedCount: number }>(
     `/v1/markets/${encodeURIComponent(marketId)}/research`,
     {
       method: "POST",
+      headers: { "Idempotency-Key": idempotencyKey },
       body: JSON.stringify({ workspaceId, accountIds }),
     },
   );
+}
+
+export async function resolveMarketSubsidiary(
+  workspaceId: string,
+  marketId: string,
+  accountId: string,
+  decision: "approve" | "reject",
+) {
+  return api<{ marketId: string; accountId: string; status: string }>(
+    `/v1/markets/${encodeURIComponent(marketId)}/subsidiaries/${encodeURIComponent(accountId)}/resolve`,
+    {
+      method: "POST",
+      body: JSON.stringify({ workspaceId, decision }),
+    },
+  );
+}
+
+export async function retryJob(jobId: string) {
+  return api<{ id: string; status: string }>(`/v1/jobs/${encodeURIComponent(jobId)}/retry`, {
+    method: "POST",
+  });
 }
 
 export async function getJobStatus(jobId: string) {

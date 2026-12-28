@@ -8,6 +8,7 @@ export type SupplierEvidenceType =
   | "replacement_notice";
 export type SupplierDateType = "end_date" | "confirmed_renewal" | "unknown";
 export type SupplierDateConfidence = "verified" | "estimated" | "disputed" | "unknown";
+export type SupplierMentionKind = "customer_reference" | "comparison" | "reseller" | "news";
 
 export type CompetitorItem = {
   id: string;
@@ -58,9 +59,22 @@ export type SupplierEventRow = {
   evidence: SupplierEvidenceItem[];
 };
 
+export type DeliveredSupplierReminder = {
+  id: string;
+  supplierRecordId: string;
+  accountId: string;
+  accountName: string;
+  competitorId: string;
+  competitorName: string;
+  eventType: string;
+  leadDays: number;
+  remindAt: string;
+};
+
 export type SupplierEventsResponse = {
   competitors: CompetitorItem[];
   events: SupplierEventRow[];
+  deliveredReminders?: DeliveredSupplierReminder[];
   accounts: Array<{ id: string; name: string; domain: string | null; country: string | null }>;
   markets: Array<{ id: string; name: string }>;
   discoveredCount?: number;
@@ -72,12 +86,20 @@ export function listCompetitors(workspaceId: string) {
   );
 }
 
+function makeIdempotencyKey(prefix: string): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return `${prefix}_${crypto.randomUUID()}`;
+  }
+  return `${prefix}_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
 export function createCompetitor(
   workspaceId: string,
   body: { name: string; aliases?: string[]; products?: string[]; relatedOffers?: string[] },
 ) {
   return api<{ competitors: CompetitorItem[] }>("/v1/competitors", {
     method: "POST",
+    headers: { "idempotency-key": makeIdempotencyKey("cmp_create") },
     body: JSON.stringify({ workspaceId, ...body }),
   });
 }
@@ -99,6 +121,7 @@ export function listSupplierEvents(
     competitorId?: string;
     product?: string;
     geography?: string;
+    ownerId?: string;
     status?: SupplierStatus;
     dateConfidence?: SupplierDateConfidence;
     windowDays?: number;
@@ -108,6 +131,7 @@ export function listSupplierEvents(
   if (filters.competitorId) params.set("competitorId", filters.competitorId);
   if (filters.product) params.set("product", filters.product);
   if (filters.geography) params.set("geography", filters.geography);
+  if (filters.ownerId) params.set("ownerId", filters.ownerId);
   if (filters.status) params.set("status", filters.status);
   if (filters.dateConfidence) params.set("dateConfidence", filters.dateConfidence);
   if (filters.windowDays) params.set("windowDays", String(filters.windowDays));
@@ -129,11 +153,12 @@ export function createSupplierEvent(
     sourceUrl?: string | null;
     sourcePublisher?: string | null;
     sourceExcerpt?: string | null;
-    mentionKind?: string | null;
+    mentionKind?: SupplierMentionKind | null;
   },
 ) {
   return api<SupplierEventsResponse>("/v1/supplier-events", {
     method: "POST",
+    headers: { "idempotency-key": makeIdempotencyKey("sup_create") },
     body: JSON.stringify({ workspaceId, ...body }),
   });
 }
@@ -149,14 +174,26 @@ export function updateSupplierEvent(
     effectiveDate?: string | null;
     dateConfidence?: SupplierDateConfidence;
     extensionClause?: string | null;
+    mentionKind?: SupplierMentionKind | null;
     rejectionReason?: string | null;
     replacementNotice?: boolean;
   },
 ) {
   return api<SupplierEventsResponse>(`/v1/supplier-events/${encodeURIComponent(recordId)}`, {
     method: "PATCH",
+    headers: { "idempotency-key": makeIdempotencyKey("sup_patch") },
     body: JSON.stringify({ workspaceId, ...body }),
   });
+}
+
+export function acknowledgeSupplierReminder(workspaceId: string, reminderId: string) {
+  return api<{ ok: true; id: string }>(
+    `/v1/supplier-reminders/${encodeURIComponent(reminderId)}/acknowledge`,
+    {
+      method: "POST",
+      body: JSON.stringify({ workspaceId }),
+    },
+  );
 }
 
 export function discoverSupplierSignals(workspaceId: string, competitorId: string, accountId: string) {

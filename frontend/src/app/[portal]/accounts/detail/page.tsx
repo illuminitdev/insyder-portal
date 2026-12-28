@@ -1349,6 +1349,12 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
 
   const actions = (
     <>
+      <Link
+        href={`/accounts/opportunities/committee?accountId=${encodeURIComponent(account.id)}`}
+        className="inline-flex shrink-0 items-center gap-2 whitespace-nowrap rounded-[12px] border border-[var(--card-line)] bg-white px-4 py-2.5 text-[14.5px] font-semibold text-[var(--foreground)] shadow-[0_2px_8px_rgba(13,27,42,0.06)] transition hover:text-[var(--brand-active)]"
+      >
+        Buying Committee
+      </Link>
       {secondary ? (
         <button
           type="button"
@@ -1543,7 +1549,7 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
       {tab === "overview" ? (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
           <div className="min-w-0 space-y-6">
-            <SignalsPanel brief={brief} limit={5} onOpenEvidence={() => selectStep("evidence")} />
+            <SignalsPanel brief={brief} workspaceId={workspaceId} limit={5} onOpenEvidence={() => selectStep("evidence")} />
             <DecisionMakersPanel
               contacts={contacts}
               hypotheses={hypothesisCount}

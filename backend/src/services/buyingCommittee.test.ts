@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { DEFAULT_COMMITTEE_ROLES } from "../db/schema/index.js";
 import {
   computeCommitteeCoverage,
+  detectCommitteeConflicts,
   filterNewCommitteeSuggestions,
   filterSuppressedContacts,
   wouldCreateReportingCycle,
@@ -35,13 +36,13 @@ describe("Feature 04 — Buying Committee Intelligence", () => {
     expect(cov2.totalRequired).toBe(5);
     expect(cov2.display).toBe("2/5 confirmed");
 
-    // Empty denominator -> "—"
+    // Empty denominator -> "-"
     const emptyCov = computeCommitteeCoverage(
       roles.map((r) => ({ ...r, status: "out_of_scope" as const })),
       members,
     );
     expect(emptyCov.ratio).toBeNull();
-    expect(emptyCov.display).toBe("—");
+    expect(emptyCov.display).toBe("-");
   });
 
   it("rejects circular reports_to edges", () => {
@@ -93,5 +94,32 @@ describe("Feature 04 — Buying Committee Intelligence", () => {
     );
     expect(excludedCount).toBe(1);
     expect(allowed.map((c) => c.id)).toEqual(["c2"]);
+  });
+
+  it("flags conflicting stakeholder evidence for single-seat roles and rejected contacts", () => {
+    const conflicts = detectCommitteeConflicts(
+      [{ roleKey: "economic_buyer", roleLabel: "Economic Buyer" }],
+      [
+        {
+          id: "m1",
+          contactId: "c1",
+          personName: "Alice CFO",
+          roleKey: "economic_buyer",
+          status: "confirmed",
+          influence: "high",
+        },
+        {
+          id: "m2",
+          contactId: "c2",
+          personName: "Bob VP Finance",
+          roleKey: "economic_buyer",
+          status: "confirmed",
+          influence: "medium",
+        },
+      ],
+      [],
+    );
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0]!.roleKey).toBe("economic_buyer");
   });
 });

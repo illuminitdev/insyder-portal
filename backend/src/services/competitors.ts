@@ -18,8 +18,11 @@ import {
   type SupplierEvidenceType,
   type SupplierStatus,
 } from "../db/schema/index.js";
-import { conflict, notFound, validationError } from "../utils/errors.js";
+import { conflict, notFound, unprocessable } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
+
+export const supplierMentionKinds = ["customer_reference", "comparison", "reseller", "news"] as const;
+export type SupplierMentionKind = (typeof supplierMentionKinds)[number];
 
 export function normalizeAlias(alias: string): string {
   return alias.trim().toLowerCase().replace(/\s+/g, " ");
@@ -135,7 +138,7 @@ export async function createCompetitor(
   if (!ws) throw notFound("Workspace not found");
 
   const name = input.name.trim();
-  if (!name) throw validationError("Competitor name is required.");
+  if (!name) throw unprocessable("Competitor name is required.");
 
   const compId = newId("cmp");
   const now = new Date();
@@ -305,7 +308,12 @@ export async function listSupplierEvents(
     db
       .select()
       .from(supplierReminders)
-      .where(and(eq(supplierReminders.workspaceId, workspaceId), eq(supplierReminders.status, "scheduled"))),
+      .where(
+        and(
+          eq(supplierReminders.workspaceId, workspaceId),
+          inArray(supplierReminders.status, ["scheduled", "sent"]),
+        ),
+      ),
     db.select().from(markets).where(eq(markets.workspaceId, workspaceId)).orderBy(desc(markets.updatedAt)),
   ]);
 
@@ -318,7 +326,32 @@ export async function listSupplierEvents(
     oppsByAcc.set(o.accountId, list);
   }
   const remsByRecord = new Map<string, Array<{ id: string; leadDays: number; remindAt: string }>>();
+  const deliveredReminders: Array<{
+    id: string;
+    supplierRecordId: string;
+    accountId: string;
+    accountName: string;
+    competitorId: string;
+    competitorName: string;
+    eventType: string;
+    leadDays: number;
+    remindAt: string;
+  }> = [];
   for (const r of remRows) {
+    if (r.status === "sent") {
+      deliveredReminders.push({
+        id: r.id,
+        supplierRecordId: r.supplierRecordId,
+        accountId: r.accountId,
+        accountName: accById.get(r.accountId)?.name ?? "Unknown account",
+        competitorId: r.competitorId,
+        competitorName: compById.get(r.competitorId)?.name ?? "Unknown competitor",
+        eventType: r.eventType,
+        leadDays: r.leadDays,
+        remindAt: r.remindAt.toISOString(),
+      });
+      continue;
+    }
     const list = remsByRecord.get(r.supplierRecordId) ?? [];
     list.push({ id: r.id, leadDays: r.leadDays, remindAt: r.remindAt.toISOString() });
     remsByRecord.set(r.supplierRecordId, list);
@@ -387,6 +420,7 @@ export async function listSupplierEvents(
   return {
     competitors: compData.competitors,
     events,
+    deliveredReminders,
     accounts: accRows.map((a) => ({ id: a.id, name: a.name, domain: a.domain, country: a.country })),
     markets: marketRows.map((m) => ({ id: m.id, name: m.name })),
   };
@@ -451,11 +485,16 @@ export async function createSupplierEvent(
 
   const parsedDate = input.effectiveDate ? new Date(input.effectiveDate) : null;
   if (parsedDate && Number.isNaN(parsedDate.getTime())) {
-    throw validationError("Invalid effectiveDate.");
+    throw unprocessable("Invalid effectiveDate.");
   }
 
   // §05.1: Migration vacancy / single mention cannot auto-confirm current use
   const evidenceType = input.evidenceType ?? "supplier_mention";
+  if ((evidenceType === "migration_vacancy" || evidenceType === "supplier_mention") && input.status === "confirmed_use") {
+    throw unprocessable(
+      "A migration vacancy or single supplier mention alone cannot confirm current use; record as possible_use or corroborate with a contract/award.",
+    );
+  }
   const status: SupplierStatus =
     input.status ?? (evidenceType === "contract_award" ? "confirmed_use" : "possible_use");
   const dateType: SupplierDateType = input.dateType ?? (parsedDate ? "end_date" : "unknown");
@@ -499,6 +538,18 @@ export async function createSupplierEvent(
     effectiveDate: parsedDate,
   });
 
+  if (!process.env.VITEST) {
+    void import("./predictiveOpportunities.js")
+      .then((m) =>
+        m.recomputeWorkspaceOpportunities({
+          tenantId: acc.tenantId,
+          workspaceId,
+          userId: actorId,
+        }),
+      )
+      .catch(() => undefined);
+  }
+
   return listSupplierEvents(workspaceId);
 }
 
@@ -513,6 +564,7 @@ export async function updateSupplierEvent(
     effectiveDate?: string | null;
     dateConfidence?: SupplierDateConfidence;
     extensionClause?: string | null;
+    mentionKind?: string | null;
     rejectionReason?: string | null;
     replacementNotice?: boolean;
   },
@@ -535,7 +587,7 @@ export async function updateSupplierEvent(
       nextDate = null;
     } else {
       const d = new Date(input.effectiveDate);
-      if (Number.isNaN(d.getTime())) throw validationError("Invalid effectiveDate.");
+      if (Number.isNaN(d.getTime())) throw unprocessable("Invalid effectiveDate.");
       nextDate = d;
     }
   }
@@ -560,6 +612,7 @@ export async function updateSupplierEvent(
       effectiveDate: nextDate,
       dateConfidence: nextDateConfidence,
       ...(input.extensionClause !== undefined ? { extensionClause: input.extensionClause?.trim() || null } : {}),
+      ...(input.mentionKind !== undefined ? { mentionKind: input.mentionKind?.trim() || null } : {}),
       ...(input.rejectionReason !== undefined ? { rejectionReason: input.rejectionReason?.trim() || null } : {}),
       version: nextVersion,
       updatedAt: now,
@@ -602,6 +655,18 @@ export async function updateSupplierEvent(
     }
   }
 
+  if (!process.env.VITEST) {
+    void import("./predictiveOpportunities.js")
+      .then((m) =>
+        m.recomputeWorkspaceOpportunities({
+          tenantId: existing.tenantId,
+          workspaceId,
+          userId: "system_supplier_change",
+        }),
+      )
+      .catch(() => undefined);
+  }
+
   return listSupplierEvents(workspaceId);
 }
 
@@ -631,11 +696,18 @@ export async function discoverSupplierSignalsWithExa(
 
   const apiKey = (getEnv().EXA_API_KEY ?? "").trim();
   if (!apiKey) {
-    throw validationError("EXA_API_KEY is not configured.");
+    throw unprocessable("EXA_API_KEY is not configured.");
   }
 
+  const aliasRows = await db
+    .select({ alias: competitorAliases.alias })
+    .from(competitorAliases)
+    .where(and(eq(competitorAliases.workspaceId, workspaceId), eq(competitorAliases.competitorId, comp.id)));
+  const names = Array.from(new Set([comp.name, ...aliasRows.map((a) => a.alias)])).slice(0, 4);
+  const compClause = names.length > 1 ? `(${names.map((n) => `"${n}"`).join(" OR ")})` : `"${comp.name}"`;
+
   const exa = new Exa(apiKey);
-  const query = `"${acc.name}" "${comp.name}" contract OR vendor OR customer OR migration OR RFP`;
+  const query = `"${acc.name}" ${compClause} contract OR vendor OR customer OR migration OR RFP`;
   const searchRes = await exa.searchAndContents(query, {
     numResults: 3,
     text: { maxCharacters: 400 },
@@ -813,4 +885,21 @@ export async function deliverDueSupplierReminders(now = new Date()) {
   }
 
   return { checked: due.length, sent, cancelled };
+}
+
+export async function acknowledgeSupplierReminder(workspaceId: string, reminderId: string) {
+  const db = getDb();
+  const [rem] = await db
+    .select()
+    .from(supplierReminders)
+    .where(and(eq(supplierReminders.id, reminderId), eq(supplierReminders.workspaceId, workspaceId)))
+    .limit(1);
+  if (!rem) throw notFound("Reminder not found");
+
+  await db
+    .update(supplierReminders)
+    .set({ status: "cancelled", updatedAt: new Date() })
+    .where(eq(supplierReminders.id, rem.id));
+
+  return { ok: true, id: rem.id };
 }

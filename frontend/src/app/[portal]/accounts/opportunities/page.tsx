@@ -180,12 +180,14 @@ export default function PredictiveOpportunitiesPage() {
     if (!workspaceId) return;
     setError(null);
     try {
+      const hasAmount = estAmount.trim().length > 0;
+      const hasWindow = estWindow.trim().length > 0;
       await updatePredictiveEstimate(workspaceId, opp.id, {
         version: opp.version,
-        estimateAmount: estAmount.trim() ? Number(estAmount) : null,
+        estimateAmount: hasAmount ? Number(estAmount) : null,
         estimateCurrency: estCurrency.trim() || "GBP",
         estimateBasis: estBasis.trim() || null,
-        estimateLabel: estAmount.trim() ? estLabel : null,
+        estimateLabel: hasAmount || hasWindow ? estLabel : null,
         buyingWindow: estWindow.trim() || null,
       });
       setEditingEstimateId(null);
@@ -202,6 +204,7 @@ export default function PredictiveOpportunitiesPage() {
     try {
       await logPredictiveActivity(workspaceId, opp.id, { kind, note });
       setNotice(`Logged ${kind} activity for ${opp.accountName}.`);
+      await loadOpportunities();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Could not log activity");
     }
@@ -339,6 +342,13 @@ export default function PredictiveOpportunitiesPage() {
                 const playbookName =
                   playbooks.find((p) => p.templateKey === opp.playbookId)?.name ??
                   opp.playbookId.replace(/^custom_/, "").replace(/_/g, " ");
+                const offerName =
+                  marketsList.find((m) => m.id === opp.offerId)?.name ??
+                  (opp.offerId === "default" ? "Default Offer" : opp.offerId);
+                const ownerDisplay =
+                  opp.ownerName ??
+                  members.find((m) => m.userId === opp.ownerId)?.name ??
+                  opp.ownerId;
                 const hasStale =
                   opp.stage === "stale" ||
                   opp.evidenceSummaries.some((e) => e.status !== "active" || e.stale !== 0);
@@ -353,7 +363,9 @@ export default function PredictiveOpportunitiesPage() {
                           </Badge>
                           <Badge tone={st.tone}>{st.label}</Badge>
                           <span className="text-xs text-[var(--muted)]">
-                            {playbookName} · Latest event {formatDate(opp.latestEventAt)}
+                            {offerName} · {playbookName} · Latest event {formatDate(opp.latestEventAt)} · As of{" "}
+                            {formatDate(opp.asOfTime)}
+                            {ownerDisplay ? ` · Owner: ${ownerDisplay}` : ""}
                           </span>
                         </div>
                         <div>
@@ -464,7 +476,7 @@ export default function PredictiveOpportunitiesPage() {
                               setEditingEstimateId(null);
                             } else {
                               setEditingEstimateId(opp.id);
-                              setEstAmount(opp.estimate ? String(opp.estimate.amount) : "");
+                              setEstAmount(opp.estimate?.amount !== null && opp.estimate?.amount !== undefined ? String(opp.estimate.amount) : "");
                               setEstCurrency(opp.estimate?.currency ?? "GBP");
                               setEstBasis(opp.estimate?.basis ?? "");
                               setEstLabel((opp.estimate?.label as "estimate" | "confirmed") ?? "estimate");
@@ -548,14 +560,43 @@ export default function PredictiveOpportunitiesPage() {
                       </div>
                     ) : null}
 
+                    {opp.nextStep ? (
+                      <p className="text-xs text-[var(--muted)]">
+                        <strong className="text-[var(--foreground)]">Next step:</strong> {opp.nextStep}
+                      </p>
+                    ) : null}
+
                     {opp.estimate ? (
                       <p className="text-xs text-[var(--muted)]">
                         <strong className="text-[var(--foreground)]">
                           {opp.estimate.label === "confirmed" ? "Confirmed" : "Estimate"}:
                         </strong>{" "}
-                        {opp.estimate.currency} {opp.estimate.amount.toLocaleString()} ({opp.estimate.basis})
+                        {opp.estimate.amount !== null
+                          ? `${opp.estimate.currency} ${opp.estimate.amount.toLocaleString()} `
+                          : ""}
+                        ({opp.estimate.basis})
                         {opp.estimate.buyingWindow ? ` · Window: ${opp.estimate.buyingWindow}` : ""}
                       </p>
+                    ) : null}
+
+                    {(opp.activities?.length || opp.revisions?.length) ? (
+                      <div className="flex flex-wrap items-center gap-4 text-[11px] text-[var(--muted)]">
+                        {opp.revisions?.length ? (
+                          <span>
+                            <strong className="text-[var(--foreground)]">Revisions:</strong> {opp.revisions.length} (latest{" "}
+                            {formatDate(opp.revisions[0]!.computedAt)})
+                          </span>
+                        ) : null}
+                        {opp.activities?.length ? (
+                          <span>
+                            <strong className="text-[var(--foreground)]">Recent activity:</strong>{" "}
+                            {opp.activities
+                              .slice(0, 3)
+                              .map((a) => `${a.kind.replace(/_/g, " ")}${a.note ? ` (${a.note})` : ""}`)
+                              .join(" · ")}
+                          </span>
+                        ) : null}
+                      </div>
                     ) : null}
 
                     {editingEstimateId === opp.id ? (

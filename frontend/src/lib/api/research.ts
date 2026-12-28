@@ -75,6 +75,9 @@ export type ResearchRun = {
     rows?: DiscoveryRow[];
     unmatched?: number;
     skippedSuppressed?: number;
+    /** Companies left out because the workspace already has them */
+    skippedExisting?: number;
+    skippedDismissed?: number;
     /** Contact searches: where the people came from and how many were saved */
     source?: "agent" | "search";
     peopleFound?: number;

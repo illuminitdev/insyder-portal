@@ -9,7 +9,7 @@ import {
   notifyWorkers,
   registerWorker,
 } from "./queue.js";
-import { executeMarketCreation, type MarketCreationJobData } from "../services/markets.js";
+import { executeMarketCreation, runScheduledMarketRefreshes, type MarketCreationJobData } from "../services/markets.js";
 import { handleCrmImport } from "./handlers/crmImport.js";
 import { handleCsvImport } from "./handlers/csvImport.js";
 import { handleResearchRun } from "./handlers/researchRun.js";
@@ -186,6 +186,14 @@ export async function startWorker(opts: StartWorkerOptions = {}) {
       }
     } catch (err) {
       console.error("[supplier-reminders]", err);
+    }
+    try {
+      const mktRes = await runScheduledMarketRefreshes();
+      if (mktRes.marketsRefreshed) {
+        console.log(`[market-refresh] refreshed ${mktRes.marketsRefreshed} market(s)`);
+      }
+    } catch (err) {
+      console.error("[market-refresh]", err);
     }
   };
 

@@ -1,10 +1,11 @@
-import { Exa, WebsetSearchBehavior, type CreateEnrichmentParametersFormat } from "exa-js";
+import { Exa, WebsetSearchBehavior, type CreateEnrichmentParametersFormat, type WebsetExcludeSource } from "exa-js";
 import { getEnv, isExaConfigured } from "../../config/env.js";
 import { providerNotConfigured } from "../../utils/errors.js";
 import { canonicalizeUrl, companyDomain, companyNameKey, countryFromUrl, hostnameOf, normalizeCountry, normalizeDomain } from "../../utils/normalize.js";
 import { isKnownPublisher, withScoringHints } from "../../services/signalScoring.js";
 import {
   NormalizedProviderError,
+  type CompanyCheck,
   type NormalizedDiscovery,
   type NormalizedEvidenceItem,
   type NormalizedSources,
@@ -87,6 +88,49 @@ export function planSearches(signalKinds: string[] | undefined, numResults: numb
     { kinds: news, category: "news", numResults: newsN },
     { kinds: open, numResults: numResults - newsN },
   ];
+}
+
+/**
+ * Search results have no pages, so finding more companies means asking for a longer list. Each
+ * round asks for more articles per wanted company; the later ones run only when the earlier ones
+ * did not name enough new companies.
+ */
+const DISCOVERY_ROUNDS = [
+  { perCompany: 2, min: 5 },
+  { perCompany: 5, min: 15 },
+  { perCompany: 10, min: 30 },
+];
+const MAX_ARTICLES_PER_SEARCH = 50;
+
+/** Groups items by company, keeping only companies the check calls new. */
+export function groupNewCompanies(items: NormalizedEvidenceItem[], checkCompany: CompanyCheck) {
+  const companies = new Map<string, NormalizedEvidenceItem[]>();
+  const keyByName = new Map<string, string>();
+  const known = new Set<string>();
+  const blocked = new Set<string>();
+  let unmatched = 0;
+  // Items with a website first, so one that gives only the name joins the same company
+  const ordered = [...items].sort(
+    (a, b) => Number(!companyDomain(a.subject?.companyWebsite)) - Number(!companyDomain(b.subject?.companyWebsite)),
+  );
+  for (const item of ordered) {
+    const name = item.subject?.companyName?.trim() || null;
+    const domain = companyDomain(item.subject?.companyWebsite);
+    const nameKey = name ? companyNameKey(name) : "";
+    const status = checkCompany({ name, website: item.subject?.companyWebsite ?? null });
+    if (status === "unmatched") {
+      unmatched++;
+      continue;
+    }
+    const key = domain ?? keyByName.get(nameKey) ?? `name:${nameKey}`;
+    if (status !== "new") {
+      (status === "known" ? known : blocked).add(key);
+      continue;
+    }
+    companies.set(key, [...(companies.get(key) ?? []), item]);
+    if (nameKey && !keyByName.has(nameKey)) keyByName.set(nameKey, key);
+  }
+  return { companies, skipped: { known: known.size, blocked: blocked.size, unmatched } };
 }
 
 const SITE_SUBPAGES = 5;
@@ -604,6 +648,7 @@ export class ExaResearchProvider implements ResearchProvider {
     filters: ResearchFilters,
     budget: number,
     mode: ResearchMode = "account",
+    checkCompany?: CompanyCheck,
   ): Promise<NormalizedDiscovery> {
     const exa = this.client();
     const total = Math.min(Math.max(budget, 1), 10);
@@ -642,6 +687,10 @@ export class ExaResearchProvider implements ResearchProvider {
         REQUEST_TIMEOUT_MS,
       )) as ExaResponse;
     };
+
+    if (mode === "discovery" && checkCompany) {
+      return this.discoverNewCompanies(plans, search, filters, total, checkCompany);
+    }
 
     let responses: ExaResponse[];
     let site: { requestRef: string; items: NormalizedEvidenceItem[] } | null;
@@ -682,6 +731,60 @@ export class ExaResearchProvider implements ResearchProvider {
       items,
       rawCount:
         responses.reduce((n, r) => n + (Array.isArray(r.results) ? r.results.length : 0), 0) + (site?.items.length ? 1 : 0),
+    };
+  }
+
+  /**
+   * Discovery for a workspace: up to `target` companies it doesn't have yet. Searches again for a
+   * longer list while too few are new, so repeating a search goes past the companies already found.
+   */
+  private async discoverNewCompanies(
+    plans: SearchPlan[],
+    search: (plan: SearchPlan) => Promise<ExaResponse>,
+    filters: ResearchFilters,
+    target: number,
+    checkCompany: CompanyCheck,
+  ): Promise<NormalizedDiscovery> {
+    const allowed = filters.countries?.length ? new Set(filters.countries) : null;
+    const refs: string[] = [];
+    const byUrl = new Map<string, NormalizedEvidenceItem>();
+    let found = groupNewCompanies([], checkCompany);
+    for (const [round, size] of DISCOVERY_ROUNDS.entries()) {
+      const wanted = plans.map((p) => ({
+        ...p,
+        numResults: Math.min(MAX_ARTICLES_PER_SEARCH, Math.max(size.min, p.numResults * size.perCompany)),
+      }));
+      let responses: ExaResponse[];
+      try {
+        responses = await Promise.all(wanted.map(search));
+      } catch (err) {
+        if (round === 0) throw normalizeExaError(err);
+        // A failed extra round keeps what the earlier ones found
+        break;
+      }
+      refs.push(...responses.map((r) => r.requestId ?? "").filter(Boolean));
+      const lists = responses.map((r) => this.normalize(r, r.requestId ?? ""));
+      const before = byUrl.size;
+      // Take turns between the searches, so the target isn't filled from the first one alone
+      for (let i = 0; i < Math.max(...lists.map((l) => l.length)); i++) {
+        for (const list of lists) {
+          const item = list[i];
+          if (!item || byUrl.has(item.canonicalUrl)) continue;
+          if (allowed && item.country && !allowed.has(item.country)) continue;
+          byUrl.set(item.canonicalUrl, item);
+        }
+      }
+      found = groupNewCompanies([...byUrl.values()], checkCompany);
+      // Enough companies, or a longer list brought nothing the previous one didn't
+      if (found.companies.size >= target || byUrl.size === before) break;
+    }
+    const companies = [...found.companies.values()].slice(0, target);
+    return {
+      providerRunId: refs.join(","),
+      items: withScoringHints(companies.flat(), filters),
+      // Charged per new company; ones the workspace already has are free
+      rawCount: companies.length,
+      skipped: found.skipped,
     };
   }
 
@@ -811,6 +914,10 @@ export class ExaResearchProvider implements ResearchProvider {
       count: Math.min(Math.max(count, 1), 25),
       entity: { type: "company" as const },
       ...(websetCriteria(filters).length ? { criteria: websetCriteria(filters) } : {}),
+      // Companies on earlier lists are skipped by the search itself, so the count is filled with new ones
+      ...(filters.excludeWebsetIds?.length
+        ? { exclude: filters.excludeWebsetIds.map((id) => ({ id, source: "webset" as WebsetExcludeSource })) }
+        : {}),
     };
     try {
       if (filters.websetId) {
@@ -833,7 +940,7 @@ export class ExaResearchProvider implements ResearchProvider {
   }
 
   /** Wait for the list to go idle, then return the companies added since the search started. */
-  async collectWebset(started: WebsetStarted, filters: ResearchFilters): Promise<NormalizedDiscovery> {
+  async collectWebset(started: WebsetStarted, filters: ResearchFilters, checkCompany?: CompanyCheck): Promise<NormalizedDiscovery> {
     const exa = this.client();
     try {
       await exa.websets.waitUntilIdle(started.websetId, { timeout: WEBSET_WAIT_MS, pollInterval: WEBSET_POLL_MS });
@@ -864,6 +971,15 @@ export class ExaResearchProvider implements ResearchProvider {
       const allowed = new Set(filters.countries);
       items = items.filter((i) => !i.country || allowed.has(i.country));
     }
+    if (checkCompany) {
+      const { companies, skipped } = groupNewCompanies(items, checkCompany);
+      return {
+        providerRunId: started.websetId,
+        items: withScoringHints([...companies.values()].flat(), filters),
+        rawCount: companies.size,
+        skipped,
+      };
+    }
     return {
       providerRunId: started.websetId,
       items: withScoringHints(items, filters),
@@ -876,7 +992,30 @@ export class ExaResearchProvider implements ResearchProvider {
    * signal (news for expansion/refresh/compute, the open web for hiring and tenders), merged
    * and grouped by company; up to `count` companies, each with every source that named it.
    */
-  async buildListFromSearch(query: string, filters: ResearchFilters, count: number): Promise<NormalizedDiscovery> {
+  async buildListFromSearch(
+    query: string,
+    filters: ResearchFilters,
+    count: number,
+    checkCompany?: CompanyCheck,
+  ): Promise<NormalizedDiscovery> {
+    const first = await this.searchList(query, filters, count, 1, checkCompany);
+    // Too few new companies: search once more for a list twice as long
+    if (!checkCompany || first.rawCount >= Math.min(Math.max(count, 1), 25)) return first;
+    try {
+      const longer = await this.searchList(query, filters, count, 2, checkCompany);
+      return longer.rawCount > first.rawCount ? longer : first;
+    } catch {
+      return first;
+    }
+  }
+
+  private async searchList(
+    query: string,
+    filters: ResearchFilters,
+    count: number,
+    lengthFactor: number,
+    checkCompany?: CompanyCheck,
+  ): Promise<NormalizedDiscovery> {
     const exa = this.client();
     const target = Math.min(Math.max(count, 1), 25);
     const isExplicitEmpty = Array.isArray(filters.signalKinds) && filters.signalKinds.length === 0;
@@ -898,7 +1037,7 @@ export class ExaResearchProvider implements ResearchProvider {
         }];
 
     // Roughly two articles per wanted company, as several articles name the same company or none
-    const perSearch = Math.min(25, Math.max(10, Math.ceil((target * 2) / Math.max(searches.length, 1))));
+    const perSearch = lengthFactor * Math.min(25, Math.max(10, Math.ceil((target * 2) / Math.max(searches.length, 1))));
     const startPublishedDate = filters.eventWindowDays
       ? new Date(Date.now() - filters.eventWindowDays * 86400000).toISOString()
       : undefined;
@@ -935,7 +1074,7 @@ export class ExaResearchProvider implements ResearchProvider {
     const excluded = new Set((filters.excludeDomains ?? []).map((d) => normalizeDomain(d)).filter(Boolean));
     const allowed = filters.countries?.length ? new Set(filters.countries) : null;
     const seenUrls = new Set<string>();
-    const byCompany = new Map<string, NormalizedEvidenceItem[]>();
+    let byCompany = new Map<string, NormalizedEvidenceItem[]>();
     for (const r of responses) {
       for (const i of this.normalize(r, r.requestId ?? "")) {
         if (seenUrls.has(i.canonicalUrl)) continue;
@@ -944,7 +1083,8 @@ export class ExaResearchProvider implements ResearchProvider {
         const domain = companyDomain(i.subject?.companyWebsite);
         // A list holds companies: articles that name no single company are dropped
         if (!name) continue;
-        if (domain && excluded.has(domain)) continue;
+        // With a company check, excluded companies are counted below instead
+        if (!checkCompany && domain && excluded.has(domain)) continue;
         if (allowed && i.country && !allowed.has(i.country)) continue;
         const key = domain ?? `name:${companyNameKey(name)}`;
         const list = byCompany.get(key) ?? [];
@@ -952,6 +1092,9 @@ export class ExaResearchProvider implements ResearchProvider {
         byCompany.set(key, list);
       }
     }
+
+    let skipped: NormalizedDiscovery["skipped"];
+    if (checkCompany) ({ companies: byCompany, skipped } = groupNewCompanies([...byCompany.values()].flat(), checkCompany));
 
     // Companies named by more sources first, then the most recent event
     const latest = (list: NormalizedEvidenceItem[]) => list.reduce((d, i) => ((i.eventDate ?? "") > d ? (i.eventDate ?? "") : d), "");
@@ -964,6 +1107,7 @@ export class ExaResearchProvider implements ResearchProvider {
       items: withScoringHints(companies.flat(), filters),
       // Charged per company on the list, as a Webset list is
       rawCount: companies.length,
+      ...(skipped ? { skipped } : {}),
     };
   }
 

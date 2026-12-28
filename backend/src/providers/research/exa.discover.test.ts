@@ -14,6 +14,9 @@ const calls = vi.hoisted(() => ({
   enrichmentCreates: [] as Array<{ id: string; params: Record<string, unknown> }>,
   websetItems: [] as unknown[],
   idleError: null as unknown,
+  /** When set, answers a search with this many of a fixed, ranked list of companies */
+  ranked: null as null | Array<{ name: string; website: string }>,
+  failAfter: Infinity,
 }));
 
 vi.mock("../../config/env.js", () => ({
@@ -27,6 +30,17 @@ vi.mock("exa-js", () => ({
     async searchAndContents(query: string, opts: Record<string, unknown>) {
       calls.search.push({ query, opts });
       const n = opts.numResults as number;
+      if (calls.search.length > calls.failAfter) throw new Error("boom");
+      if (calls.ranked) {
+        return {
+          requestId: `req-${calls.search.length}`,
+          results: calls.ranked.slice(0, n).map((c) => ({
+            url: `https://news.example.org/${c.website}`,
+            title: c.name,
+            summary: JSON.stringify({ companyName: c.name, companyWebsite: c.website, signalType: "expansion", eventSummary: "x" }),
+          })),
+        };
+      }
       return {
         requestId: `req-${calls.search.length}`,
         results: Array.from({ length: n }, (_, i) => ({
@@ -102,6 +116,8 @@ beforeEach(() => {
   calls.enrichmentCreates = [];
   calls.websetItems = [];
   calls.idleError = null;
+  calls.ranked = null;
+  calls.failAfter = Infinity;
 });
 
 describe("planSearches", () => {
@@ -322,5 +338,61 @@ describe("websets (company lists)", () => {
     await expect(
       new ExaResearchProvider().collectWebset({ websetId: "ws_1", startedAt: new Date().toISOString() }, {}),
     ).rejects.toMatchObject({ code: "provider_timeout", retryable: true });
+  });
+});
+
+describe("searching for new companies", () => {
+  const company = (i: number) => ({ name: `Firm ${i}`, website: `firm${i}.com` });
+  const knownUpTo = (n: number) => (c: { website: string | null }) =>
+    Number(/\d+/.exec(c.website ?? "")![0]) < n ? ("known" as const) : ("new" as const);
+  const domains = (out: { items: Array<{ subject?: { companyWebsite: string | null } }> }) => out.items.map((i) => i.subject!.companyWebsite);
+  const filters = { signalKinds: ["expansion"] };
+
+  it("goes past companies the workspace already has, and charges only for new ones", async () => {
+    calls.ranked = Array.from({ length: 100 }, (_, i) => company(i));
+    const out = await new ExaResearchProvider().discover("firms", filters, 5, "discovery", knownUpTo(20));
+    expect(domains(out)).toEqual(["firm20.com", "firm21.com", "firm22.com", "firm23.com", "firm24.com"]);
+    expect(out.rawCount).toBe(5);
+    expect(out.skipped).toEqual({ known: 20, blocked: 0, unmatched: 0 });
+    expect(calls.search.map((c) => c.opts.numResults)).toEqual([10, 25]);
+  });
+
+  it("searches once when the first results are new", async () => {
+    calls.ranked = Array.from({ length: 100 }, (_, i) => company(i));
+    const out = await new ExaResearchProvider().discover("firms", filters, 5, "discovery", knownUpTo(0));
+    expect(out.rawCount).toBe(5);
+    expect(calls.search).toHaveLength(1);
+  });
+
+  it("stops when a longer list brings nothing more", async () => {
+    calls.ranked = Array.from({ length: 4 }, (_, i) => company(i));
+    const out = await new ExaResearchProvider().discover("firms", filters, 5, "discovery", knownUpTo(4));
+    expect(out.items).toHaveLength(0);
+    expect(out.skipped!.known).toBe(4);
+    expect(calls.search).toHaveLength(2);
+  });
+
+  it("keeps what it found when an extra round fails", async () => {
+    calls.ranked = Array.from({ length: 100 }, (_, i) => company(i));
+    calls.failAfter = 1;
+    const out = await new ExaResearchProvider().discover("firms", filters, 5, "discovery", knownUpTo(8));
+    expect(domains(out)).toEqual(["firm8.com", "firm9.com"]);
+  });
+
+  it("a list built by search also looks further when too few companies are new", async () => {
+    calls.ranked = Array.from({ length: 100 }, (_, i) => company(i));
+    const out = await new ExaResearchProvider().buildListFromSearch("firms", filters, 5, knownUpTo(10));
+    expect(domains(out)).toEqual(["firm10.com", "firm11.com", "firm12.com", "firm13.com", "firm14.com"]);
+    expect(calls.search.map((c) => c.opts.numResults)).toEqual([10, 20]);
+  });
+
+  it("a Webset leaves out earlier lists and companies already known", async () => {
+    const p = new ExaResearchProvider();
+    await p.startWebset("firms", { excludeWebsetIds: ["ws_old"] }, 5);
+    expect(calls.websetCreates[0]).toMatchObject({ search: { exclude: [{ source: "webset", id: "ws_old" }] } });
+    calls.websetItems = [1, 2].map((i) => websetItem({ name: `Firm ${i}`, url: `https://firm${i}.com` }));
+    const out = await p.collectWebset({ websetId: "ws_1", startedAt: new Date().toISOString() }, {}, knownUpTo(2));
+    expect(domains(out)).toEqual(["firm2.com"]);
+    expect(out).toMatchObject({ rawCount: 1, skipped: { known: 1 } });
   });
 });
