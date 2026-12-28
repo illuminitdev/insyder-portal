@@ -10,6 +10,7 @@ import {
   ChevronRight,
   ChevronsDownUp,
   ChevronsUpDown,
+  ExternalLink,
   Layers,
   LayoutList,
   Radio,
@@ -213,6 +214,59 @@ function PlaybookGroupSection({
   );
 }
 
+/** One monitor finding: opens its account, or the source when it isn't about one of our accounts */
+function SignalLogItem({ event, last }: { event: ChangeEvent; last: boolean }) {
+  const detail = event.detail?.replace(/\s*\bSource: \S+\s*$/i, "").trim();
+  const body = (
+    <>
+      <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--lilac)] text-[var(--plum)]">
+        <Radio size={15} aria-hidden />
+      </span>
+      <span className="block min-w-0 flex-1">
+        <span className="flex items-start justify-between gap-3">
+          <span className="min-w-0 text-[13px] font-semibold text-[var(--brand-active)]">{event.companyName ?? "Market news"}</span>
+          <span className="shrink-0 text-[13px] text-[var(--plum)]">{ago(event.discoveredAt)}</span>
+        </span>
+        <span className="mt-0.5 block text-[16px] font-semibold leading-snug group-hover:text-[var(--brand-active)]">{event.title}</span>
+        {detail ? <span className="mt-1 line-clamp-3 text-[14.5px] leading-relaxed text-[var(--plum)]">{detail}</span> : null}
+        <span className="mt-2 flex flex-wrap items-center gap-2 text-[12.5px]">
+          {event.material ? (
+            <span className="inline-flex rounded-md bg-[var(--brand-tint)] px-2 py-0.5 text-[11.5px] font-bold uppercase tracking-[0.06em] text-[var(--brand-active)]">
+              Material change
+            </span>
+          ) : null}
+          {event.account ? (
+            <span className="inline-flex items-center gap-1 font-medium text-[var(--plum)]">
+              Open account <ArrowRight size={13} aria-hidden />
+            </span>
+          ) : event.sourceUrl ? (
+            <span className="inline-flex items-center gap-1 font-medium text-[var(--plum)]">
+              Open source <ExternalLink size={13} aria-hidden />
+            </span>
+          ) : null}
+        </span>
+      </span>
+    </>
+  );
+  const box = "group relative flex gap-4 rounded-[12px]";
+  return (
+    <li className="relative pb-5 last:pb-0">
+      {last ? null : <span className="absolute left-[15px] top-9 h-[calc(100%-28px)] w-px bg-[var(--line)]" aria-hidden />}
+      {event.account ? (
+        <Link href={`/accounts/detail?id=${event.account.id}`} className={box}>
+          {body}
+        </Link>
+      ) : event.sourceUrl ? (
+        <a href={event.sourceUrl} target="_blank" rel="noopener noreferrer" className={box}>
+          {body}
+        </a>
+      ) : (
+        <div className="relative flex gap-4">{body}</div>
+      )}
+    </li>
+  );
+}
+
 export function AccountIntelligenceFeed({
   accounts,
   selection,
@@ -268,7 +322,6 @@ export function AccountIntelligenceFeed({
   const qualified = accounts.filter((a) => a.researchState === "researched" || a.acceptanceState === "accepted").length;
   const coverage = accounts.length ? Math.round((qualified / accounts.length) * 100) : 0;
   const recentChanges = changeEvents.filter((e) => Date.now() - new Date(e.discoveredAt).getTime() < 30 * 86_400_000);
-  const accountNames = new Map(accounts.map((a) => [a.id, a.name]));
 
   const q = searchQuery.trim().toLowerCase();
   const filtered = accounts.filter((a) => {
@@ -385,6 +438,12 @@ export function AccountIntelligenceFeed({
               ) : null}
               <span className={tag}>{source}</span>
               <span className={tag}>{humanize(acc.acceptanceState)}</span>
+              {/* Once sales accepted it, "Accepted" says enough */}
+              {acc.assignedToName && acc.acceptanceState !== "accepted" ? (
+                <span className="rounded-md bg-[var(--badge-blue-bg)] px-2 py-0.5 text-[12.5px] font-medium text-[var(--badge-blue-fg)]">
+                  Assigned to {acc.assignedToName}
+                </span>
+              ) : null}
               {deal ? (
                 <span className="rounded-md bg-[var(--badge-green-bg)] px-2 py-0.5 text-[12.5px] font-medium text-[var(--badge-green-fg)]">
                   {OPPORTUNITY_STAGE_LABELS[deal.stage]}
@@ -705,27 +764,7 @@ export function AccountIntelligenceFeed({
             {changeEvents.length ? (
               <ol className="mt-5">
                 {changeEvents.slice(0, 5).map((ev, i, list) => (
-                  <li key={ev.id} className="relative flex gap-4 pb-5 last:pb-0">
-                    {i < list.length - 1 ? <span className="absolute left-[15px] top-9 h-[calc(100%-28px)] w-px bg-[var(--line)]" aria-hidden /> : null}
-                    <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-[var(--lilac)] text-[var(--plum)]">
-                      <Radio size={15} aria-hidden />
-                    </span>
-                    <div className="min-w-0 flex-1">
-                      <div className="flex items-start justify-between gap-3">
-                        <p className="min-w-0 text-[16px] font-semibold leading-snug">{ev.title}</p>
-                        <span className="shrink-0 text-[13px] text-[var(--plum)]">{ago(ev.discoveredAt)}</span>
-                      </div>
-                      {ev.accountId && accountNames.get(ev.accountId) ? (
-                        <p className="mt-0.5 text-[14px] font-medium text-[var(--foreground)]">{accountNames.get(ev.accountId)}</p>
-                      ) : null}
-                      {ev.detail ? <p className="mt-1 line-clamp-3 text-[14.5px] leading-relaxed text-[var(--plum)]">{ev.detail}</p> : null}
-                      {ev.material ? (
-                        <span className="mt-2 inline-flex rounded-md bg-[var(--brand-tint)] px-2 py-0.5 text-[11.5px] font-bold uppercase tracking-[0.06em] text-[var(--brand-active)]">
-                          Material change
-                        </span>
-                      ) : null}
-                    </div>
-                  </li>
+                  <SignalLogItem key={ev.id} event={ev} last={i === list.length - 1} />
                 ))}
               </ol>
             ) : (

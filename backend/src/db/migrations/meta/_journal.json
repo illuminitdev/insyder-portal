@@ -351,6 +351,13 @@
       "when": 1797200000000,
       "tag": "0049_add_competitor_displacement",
       "breakpoints": true
+    },
+    {
+      "idx": 50,
+      "version": "7",
+      "when": 1797300000000,
+      "tag": "0050_add_signal_opportunities",
+      "breakpoints": true
     }
   ]
 }

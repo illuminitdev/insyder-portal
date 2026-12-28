@@ -34,7 +34,10 @@ import { filterUnsuppressedAccounts, isSuppressed } from "../../services/suppres
 import { listPendingMergeCandidates, resolveMergeCandidate } from "../../services/merges.js";
 import { evidenceFreshness } from "../../services/evidence.js";
 import { getQualificationFacts } from "../../services/qualification.js";
-import { buildSignalOpportunity } from "../../services/signals/signalOpportunity.js";
+import { isExaConfigured } from "../../config/env.js";
+import { getSignalOpportunities } from "../../services/signals/aiSignalOpportunity.js";
+import { buildSignalOpportunity, parseSellableProducts } from "../../services/signals/signalOpportunity.js";
+import { taskAssignees } from "../../services/taskAssignees.js";
 import { writeAudit } from "../../services/audit.js";
 import { kickAccountLogos, needsLogoCheck, visibleLogo } from "../../services/accountLogos.js";
 
@@ -115,7 +118,8 @@ export async function accountRoutes(app: FastifyInstance) {
       if (rows.some(needsLogoCheck)) kickAccountLogos(workspaceId);
       for (const r of rows) r.logoUrl = visibleLogo(r);
 
-      return { accounts: rows };
+      const assignees = await taskAssignees(m.workspaceId, rows.map((r) => r.id));
+      return { accounts: rows.map((r) => ({ ...r, assignedToName: assignees.get(r.id) ?? null })) };
     },
   );
 
@@ -415,11 +419,15 @@ export async function accountRoutes(app: FastifyInstance) {
           : Promise.resolve(null),
       ]);
 
+      // With AI matching the page asks for the opportunities separately, so the brief never waits for it
+      const sellsSomething = parseSellableProducts(offer?.offerItemsJson, offer?.offering).length > 0;
+      const opportunityMatching = !sellsSomething ? "off" : isExaConfigured() ? "ai" : "keywords";
       const signalByEvidence = new Map(sigs.filter((s) => s.evidenceId).map((s) => [s.evidenceId!, s]));
       return {
         account,
         owner,
         eventWindowDays: windowDays,
+        opportunityMatching,
         evidence: ev.map((e) => {
           const sig = signalByEvidence.get(e.evidence.id);
           return {
@@ -430,25 +438,51 @@ export async function accountRoutes(app: FastifyInstance) {
             sourceCountry: e.source.country,
             freshness: evidenceFreshness(e.evidence, windowDays),
             contradiction: sigs.some((s) => s.evidenceId === e.evidence.id && s.unknownNote === "contradiction"),
-            opportunity: buildSignalOpportunity({
-              companyName: account?.name ?? "this company",
-              signal: sig,
-              evidence: {
-                sourceTitle: e.source.title,
-                excerpt: e.evidence.excerpt,
-                publisher: e.source.publisher,
-                sourceUrl: e.source.canonicalUrl,
-                eventType: e.evidence.eventType,
-              },
-              offerItemsJson: offer?.offerItemsJson,
-              offering: offer?.offering,
-            }),
+            opportunity:
+              opportunityMatching === "keywords"
+                ? buildSignalOpportunity({
+                    companyName: account?.name ?? "this company",
+                    signal: sig,
+                    evidence: {
+                      sourceTitle: e.source.title,
+                      excerpt: e.evidence.excerpt,
+                      publisher: e.source.publisher,
+                      sourceUrl: e.source.canonicalUrl,
+                      eventType: e.evidence.eventType,
+                    },
+                    offerItemsJson: offer?.offerItemsJson,
+                    offering: offer?.offering,
+                  })
+                : null,
           };
         }),
         signals: sigs,
         qualification: qual ?? null,
         facts,
         decisions: decisions.map((d) => ({ ...d.decision, actorName: d.actorName })),
+      };
+    },
+  );
+
+  /**
+   * Which of our products fits each signal, and the angle to take (AI). Saved per signal, so only
+   * new signals, or all of them after our products change, are sent to the AI. No research units.
+   */
+  app.post(
+    "/v1/workspaces/:workspaceId/accounts/:accountId/signal-opportunities",
+    { preHandler: authenticateRequired },
+    async (req) => {
+      const { workspaceId, accountId } = req.params as { workspaceId: string; accountId: string };
+      const m = await loadMembership(req, workspaceId);
+      await assertAccountReadable(m, accountId);
+      const body = z.object({ evidenceIds: z.array(z.string()).min(1).max(20) }).parse(req.body);
+      return {
+        opportunities: await getSignalOpportunities({
+          tenantId: m.tenantId,
+          workspaceId: m.workspaceId,
+          accountId,
+          evidenceIds: [...new Set(body.evidenceIds)],
+        }),
       };
     },
   );

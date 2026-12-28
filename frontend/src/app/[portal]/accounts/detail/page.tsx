@@ -1543,7 +1543,7 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
       {tab === "overview" ? (
         <div className="grid gap-6 xl:grid-cols-[minmax(0,1fr)_400px]">
           <div className="min-w-0 space-y-6">
-            <SignalsPanel brief={brief} limit={5} onOpenEvidence={() => selectStep("evidence")} />
+            <SignalsPanel brief={brief} workspaceId={workspaceId} limit={5} onOpenEvidence={() => selectStep("evidence")} />
             <DecisionMakersPanel
               contacts={contacts}
               hypotheses={hypothesisCount}

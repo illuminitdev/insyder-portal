@@ -28,6 +28,8 @@ export function ResearchRunStatus({
   const { run, pollError } = useResearchRun(runId, workspaceId, onFinished);
   if (!runId) return null;
   const status = run?.status ?? "queued";
+  const alreadyHave = (run?.result?.skippedExisting ?? 0) + (run?.result?.skippedDismissed ?? 0);
+  const alreadyHaveText = alreadyHave ? ` · ${alreadyHave} already in your accounts` : "";
   const noResults = status === "completed" && run?.result?.noResults;
 
   return (
@@ -85,12 +87,17 @@ export function ResearchRunStatus({
           {run.mode === "contacts"
             ? `${run.result.peopleFound ?? 0} people found · ${run.result.emailsFound ?? 0} with a personal work email · ${run.result.contactsCreated ?? 0} added, ${run.result.contactsUpdated ?? 0} updated${run.result.source === "search" ? " (basic people search — the agent search was unavailable)" : ""}. Unverified: check before use.${run.result.roleHypothesesQueued ? ` Writing ${run.result.roleHypothesesQueued === 1 ? "a role hypothesis" : `${run.result.roleHypothesesQueued} role hypotheses`} for the decision makers (a few minutes).` : ""}`
             : run.mode === "webset"
-            ? `${run.result.rows?.length ?? 0} companies added to the list · ${run.result.skippedSuppressed ?? 0} suppressed skipped`
+            ? `${run.result.rows?.length ?? 0} companies added to the list${alreadyHaveText} · ${run.result.skippedSuppressed ?? 0} suppressed skipped`
             : run.mode === "similar"
             ? `${run.result.rows?.length ?? 0} similar companies found · ${run.result.skippedSuppressed ?? 0} suppressed skipped`
             : run.mode === "discovery"
-            ? `${run.result.rows?.length ?? 0} companies found · ${run.result.unmatched ?? 0} articles not tied to one company · ${run.result.skippedSuppressed ?? 0} suppressed skipped`
+            ? `${run.result.rows?.length ?? 0} new companies found${alreadyHaveText} · ${run.result.unmatched ?? 0} articles not tied to one company · ${run.result.skippedSuppressed ?? 0} suppressed skipped`
             : `${run.result.evidenceCreated ?? 0} new evidence items · ${run.result.duplicatesSkipped ?? 0} duplicates skipped`}
+        </p>
+      ) : null}
+      {status === "completed" && (run?.mode === "discovery" || run?.mode === "webset") && alreadyHave && !run.result?.rows?.length ? (
+        <p className="mt-2 text-[var(--badge-amber-fg)]">
+          Every matching company is already in your accounts. Try a different description, country, signal or a longer time window.
         </p>
       ) : null}
       {status === "failed" || status === "cancelled" ? (

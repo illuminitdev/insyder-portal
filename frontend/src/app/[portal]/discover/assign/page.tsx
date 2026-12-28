@@ -124,6 +124,7 @@ function FindAndAssign({ workspaceId }: { workspaceId: string }) {
   // Each search costs research units, so it runs only after the user has reviewed what will be searched
   const [reviewing, setReviewing] = useState(false);
   const [rows, setRows] = useState<DiscoveryRow[]>([]);
+  const [searchDone, setSearchDone] = useState(false);
   const [recent, setRecent] = useState<ResearchRunSummary[]>([]);
   const [people, setPeople] = useState<Person[]>([]);
   const [busy, setBusy] = useState(false);
@@ -293,6 +294,7 @@ function FindAndAssign({ workspaceId }: { workspaceId: string }) {
   const flow = useGuidedFlow(`${workspaceId}:assign`, STEPS.length, reachable);
 
   function openRun(id: string) {
+    setSearchDone(false);
     setRows([]);
     setSelected([]);
     setRunId(id);
@@ -526,7 +528,7 @@ function FindAndAssign({ workspaceId }: { workspaceId: string }) {
           title="Describe the companies you're looking for"
           why="Insyder searches the web for companies showing a buying signal (expansion, hiring, hardware refresh, tenders) and saves each one as an account with its sources."
           onNext={flow.next}
-          nextDisabledReason={leads.length ? null : runId ? "Waiting for the search to find companies…" : "Run a search first"}
+          nextDisabledReason={leads.length ? null : runId && searchDone ? "No new companies to assign. Try another search" : runId ? "Waiting for the search to find companies…" : "Run a search first"}
         >
           <TourHint id="assign.find.brief">
             Each search uses research units, so be specific: say <strong>who</strong>, <strong>where</strong> and{" "}
@@ -840,6 +842,7 @@ function FindAndAssign({ workspaceId }: { workspaceId: string }) {
               workspaceId={workspaceId}
               onFinished={(run) => {
                 setRows(run.result?.rows ?? []);
+                setSearchDone(true);
                 void loadRecent();
               }}
             />
