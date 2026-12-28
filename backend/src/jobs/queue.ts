@@ -4,6 +4,7 @@ import { getDirectDatabaseUrl } from "../config/env.js";
 export const JOB_RESEARCH = "research-run";
 export const JOB_IMPORT = "csv-import";
 export const JOB_CRM_IMPORT = "crm-import";
+export const JOB_MARKET_CREATE = "market-create";
 
 let boss: PgBoss | null = null;
 

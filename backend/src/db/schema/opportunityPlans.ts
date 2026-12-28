@@ -63,6 +63,8 @@ export type PlanSourceSnapshot = {
   evidenceIds: string[];
   contactIds: string[];
   offerVersion: number;
+  committeeFingerprint?: string;
+  supplierFingerprint?: string;
   capturedAt: string;
 };
 

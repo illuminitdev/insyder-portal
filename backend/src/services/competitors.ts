@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lte } from "drizzle-orm";
 import { Exa } from "exa-js";
 import { getEnv } from "../config/env.js";
 import { getDb } from "../db/client.js";
@@ -766,4 +766,51 @@ export async function deleteSupplierAccountGroup(
     );
 
   return listSupplierEvents(workspaceId);
+}
+
+/**
+ * §05.2: Delivers due in-app reminders after rechecking record eligibility & version.
+ */
+export async function deliverDueSupplierReminders(now = new Date()) {
+  const db = getDb();
+  const due = await db
+    .select()
+    .from(supplierReminders)
+    .where(and(eq(supplierReminders.status, "scheduled"), lte(supplierReminders.remindAt, now)));
+
+  let sent = 0;
+  let cancelled = 0;
+  for (const rem of due) {
+    const [rec] = await db
+      .select()
+      .from(supplierRecords)
+      .where(eq(supplierRecords.id, rem.supplierRecordId))
+      .limit(1);
+
+    const stillEligible =
+      Boolean(rec) &&
+      rec!.version === rem.recordVersion &&
+      canTriggerReminder({
+        status: rec!.status,
+        dateConfidence: rec!.dateConfidence,
+        effectiveDate: rec!.effectiveDate,
+      });
+
+    if (!stillEligible) {
+      await db
+        .update(supplierReminders)
+        .set({ status: "cancelled" })
+        .where(eq(supplierReminders.id, rem.id));
+      cancelled++;
+      continue;
+    }
+
+    await db
+      .update(supplierReminders)
+      .set({ status: "sent", updatedAt: now })
+      .where(eq(supplierReminders.id, rem.id));
+    sent++;
+  }
+
+  return { checked: due.length, sent, cancelled };
 }

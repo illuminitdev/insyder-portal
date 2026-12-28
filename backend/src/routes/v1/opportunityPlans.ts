@@ -83,7 +83,7 @@ export async function opportunityPlanRoutes(app: FastifyInstance) {
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
+    requireCap(m, "qualify");
     return updateOpportunityPlan(wsId, id, { expectedVersion: body.expectedVersion, sections: body.sections }, m.userId);
   });
 
@@ -99,7 +99,7 @@ export async function opportunityPlanRoutes(app: FastifyInstance) {
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
+    requireCap(m, "tasks");
 
     const idemKey = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"].trim() : undefined;
     const out = await runIdempotent({
@@ -121,9 +121,19 @@ export async function opportunityPlanRoutes(app: FastifyInstance) {
     const body = z.object({ workspaceId: z.string().trim().optional() }).parse(req.body ?? {});
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
-    const result = await openDraftFromOpportunityPlan(wsId, id, m.userId);
-    reply.status(201);
-    return result;
+    requireCap(m, "drafts");
+    const idemKey = typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"].trim() : undefined;
+    const out = await runIdempotent({
+      workspaceId: wsId,
+      routeKey: `POST:/v1/plans/${id}/draft`,
+      idempotencyKey: idemKey,
+      payload: { id, ...body },
+      execute: async () => ({
+        statusCode: 201,
+        body: await openDraftFromOpportunityPlan(wsId, id, m.userId),
+      }),
+    });
+    reply.status(out.statusCode);
+    return out.body;
   });
 }

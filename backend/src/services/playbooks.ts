@@ -179,6 +179,10 @@ export function rulesOf(row: Pick<Row, "templateKey" | "rulesJson">): PlaybookRu
     industries: Array.isArray(raw.industries) ? (raw.industries as string[]) : [],
     eventWindowDays: typeof raw.eventWindowDays === "number" ? raw.eventWindowDays : null,
     requiredPhrase: typeof raw.requiredPhrase === "string" ? raw.requiredPhrase : "",
+    primaryEventType: typeof raw.primaryEventType === "string" ? raw.primaryEventType : undefined,
+    supportingEventTypes: Array.isArray(raw.supportingEventTypes)
+      ? (raw.supportingEventTypes as string[]).filter((s) => typeof s === "string")
+      : undefined,
     archived: raw.archived === true,
   };
 }

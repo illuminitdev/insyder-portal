@@ -1,10 +1,13 @@
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { Exa } from "exa-js";
 import { z } from "zod";
 import { getEnv } from "../config/env.js";
 import { getDb } from "../db/client.js";
 import {
   accounts,
+  committeeMembers,
+  committeeRoles,
+  competitors,
   contacts,
   drafts,
   evidence,
@@ -15,6 +18,8 @@ import {
   predictiveOpportunityEvidence,
   roleHypotheses,
   sources,
+  supplierRecords,
+  suppressions,
   tasks,
   type OpportunityPlanSections,
   type Plan30DayAction,
@@ -24,6 +29,7 @@ import {
 import { conflict, notFound, validationError } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
 import { reconcileUsage, refundResearchBudget, reserveResearchBudget } from "./budget.js";
+import { filterSuppressedContacts } from "./buyingCommittee.js";
 
 const PROMPT_VERSION = "strategist-v1";
 
@@ -137,6 +143,8 @@ export function computePlanStaleness(input: {
   activeEvidenceIds: Set<string>;
   currentContactIds: Set<string>;
   currentOfferVersion: number;
+  currentCommitteeFingerprint?: string;
+  currentSupplierFingerprint?: string;
 }): string[] {
   const reasons: string[] = [];
   const withdrawnCited = input.citedEvidenceIds.filter((id) => !input.activeEvidenceIds.has(id));
@@ -162,6 +170,22 @@ export function computePlanStaleness(input: {
     reasons.push("Workspace offer configuration updated since last generation");
   }
 
+  if (
+    input.snapshot.committeeFingerprint !== undefined &&
+    input.currentCommitteeFingerprint !== undefined &&
+    input.snapshot.committeeFingerprint !== input.currentCommitteeFingerprint
+  ) {
+    reasons.push("Buying committee roles or members changed since last generation");
+  }
+
+  if (
+    input.snapshot.supplierFingerprint !== undefined &&
+    input.currentSupplierFingerprint !== undefined &&
+    input.snapshot.supplierFingerprint !== input.currentSupplierFingerprint
+  ) {
+    reasons.push("Incumbent supplier evidence updated since last generation");
+  }
+
   return reasons;
 }
 
@@ -178,6 +202,16 @@ export function buildDeterministicPlanSections(input: {
   evidenceRows: Array<{ id: string; excerpt: string | null; title: string | null; eventType: string }>;
   contactsRows: Array<{ id: string; name: string; title: string | null }>;
   roleHypothesesRows: Array<{ roleTitle: string; rationale: string | null }>;
+  committeeGaps?: Array<{ roleKey: string; label: string; status: string; gapReason: string | null }>;
+  committeeMembers?: Array<{ contactId: string | null; personName: string; roleKey: string; status: string }>;
+  incumbents?: Array<{
+    competitorName: string;
+    product: string | null;
+    status: string;
+    dateType: string | null;
+    effectiveDate: Date | null;
+    dateConfidence: string;
+  }>;
   offer: {
     offering: string;
     offerItems: Array<{ name: string; description?: string; proofPoints?: string[]; bestFor?: string }>;
@@ -188,13 +222,33 @@ export function buildDeterministicPlanSections(input: {
 }): OpportunityPlanSections {
   const now = input.now ?? new Date();
   const topEvIds = input.evidenceRows.slice(0, 3).map((e) => e.id);
-  const primaryContact = input.contactsRows[0] ?? null;
+  const confirmedMember = input.committeeMembers?.find((m) => m.status === "confirmed");
+  const primaryContact =
+    (confirmedMember?.contactId
+      ? input.contactsRows.find((c) => c.id === confirmedMember.contactId)
+      : undefined) ??
+    input.contactsRows[0] ??
+    null;
   const fallbackRole =
-    input.roleHypothesesRows[0]?.roleTitle || input.offer.buyerRoles[0] || "Head of Infrastructure / IT";
-  const recommendedRole = primaryContact?.title || fallbackRole;
+    input.committeeGaps?.[0]?.label ||
+    input.roleHypothesesRows[0]?.roleTitle ||
+    input.offer.buyerRoles[0] ||
+    "Head of Infrastructure / IT";
+  const recommendedRole = primaryContact?.title || confirmedMember?.roleKey.replace(/_/g, " ") || fallbackRole;
 
   const missingRoles: Array<{ role: string; verificationTask: string }> = [];
-  if (!primaryContact) {
+  if (input.committeeGaps && input.committeeGaps.length > 0) {
+    for (const gap of input.committeeGaps) {
+      if (gap.status === "missing" || gap.status === "suggested") {
+        missingRoles.push({
+          role: gap.label,
+          verificationTask:
+            gap.gapReason || `Identify and verify the ${gap.label} at ${input.accountName}.`,
+        });
+      }
+    }
+  }
+  if (!primaryContact && missingRoles.length === 0) {
     missingRoles.push({
       role: recommendedRole,
       verificationTask: `Identify and verify the ${recommendedRole} at ${input.accountName} via LinkedIn or company leadership page.`,
@@ -217,6 +271,17 @@ export function buildDeterministicPlanSections(input: {
   const productName = firstItem?.name || input.offer.offering || "Core Infrastructure Solution";
   const collateralCited = firstItem?.proofPoints?.length ? firstItem.proofPoints.slice(0, 3) : [];
   const hasContact = Boolean(primaryContact);
+  const activeIncumbent = input.incumbents?.find((i) => i.status === "confirmed_use" || i.status === "possible_use");
+  const renewalDateStr = activeIncumbent?.effectiveDate
+    ? activeIncumbent.effectiveDate.toISOString().slice(0, 10)
+    : null;
+  const discoveryQuestions = [
+    `What is driving the timeline behind ${input.accountName}'s recent infrastructure or hiring initiatives?`,
+    "Who besides your team is involved in evaluating technical fit and procurement?",
+    activeIncumbent
+      ? `With your ${activeIncumbent.competitorName}${activeIncumbent.product ? ` (${activeIncumbent.product})` : ""} agreement${renewalDateStr ? ` (${activeIncumbent.dateType === "confirmed_renewal" ? "renewal" : "end date"} ${renewalDateStr})` : ""}, what criteria matter most in your upcoming review?`
+      : "What would need to be true in the next 60–90 days for a new solution to be considered?",
+  ];
 
   const plan30Day: Plan30DayAction[] = [
     {
@@ -290,7 +355,9 @@ export function buildDeterministicPlanSections(input: {
     },
     whatToOffer: {
       productName,
-      likelyObjection: "We already have an incumbent setup or limited bandwidth to evaluate right now.",
+      likelyObjection: activeIncumbent
+        ? `We currently use ${activeIncumbent.competitorName}${activeIncumbent.product ? ` (${activeIncumbent.product})` : ""} and are not actively planning a switch.`
+        : "We already have an incumbent setup or limited bandwidth to evaluate right now.",
       response: `Focus on how ${productName} reduces rollout friction and supports the specific expansion/upgrade signals observed.`,
       collateralCited,
       caseStudies: [], // Left blank unless approved case study collateral exists
@@ -300,11 +367,7 @@ export function buildDeterministicPlanSections(input: {
       opening: `Noticed ${input.accountName}'s recent activity around ${
         input.evidenceRows[0]?.eventType.replace(/_/g, " ") || "infrastructure expansion"
       } — curious how your team is prioritizing capacity and timelines over the next quarter?`,
-      discoveryQuestions: [
-        `What is driving the timeline behind ${input.accountName}'s recent infrastructure or hiring initiatives?`,
-        "Who besides your team is involved in evaluating technical fit and procurement?",
-        "What would need to be true in the next 60–90 days for a new solution to be considered?",
-      ],
+      discoveryQuestions,
       nextStep: "Propose a 15-minute discovery call to validate project scope and decision roles.",
       budgetStatus: "unknown",
       timingStatus: input.buyingWindow ? "sourced" : "unknown",
@@ -320,6 +383,16 @@ async function callExaForPlan(input: {
   evidenceRows: Array<{ id: string; excerpt: string | null; title: string | null; eventType: string; url: string }>;
   contactsRows: Array<{ id: string; name: string; title: string | null }>;
   roleHypothesesRows: Array<{ roleTitle: string; rationale: string | null }>;
+  committeeGaps?: Array<{ roleKey: string; label: string; status: string; gapReason: string | null }>;
+  incumbents?: Array<{
+    competitorName: string;
+    product: string | null;
+    status: string;
+    dateType: string | null;
+    effectiveDate: Date | null;
+    dateConfidence: string;
+  }>;
+  permittedNotes?: string[];
   offer: {
     offering: string;
     sellerCompany: string | null;
@@ -354,6 +427,12 @@ PROVIDED CONTACTS:
 ${JSON.stringify(input.contactsRows)}
 ROLE HYPOTHESES:
 ${JSON.stringify(input.roleHypothesesRows)}
+BUYING COMMITTEE GAPS (Feature 04):
+${JSON.stringify(input.committeeGaps ?? [])}
+INCUMBENT SUPPLIERS (Feature 05 — never claim switch intent unless explicitly sourced):
+${JSON.stringify(input.incumbents ?? [])}
+PERMITTED ACCOUNT NOTES:
+${JSON.stringify(input.permittedNotes ?? [])}
 OFFER: ${input.offer.offering}
 OFFER ITEMS: ${JSON.stringify(input.offer.offerItems)}
 TARGET BUYER ROLES: ${JSON.stringify(input.offer.buyerRoles)}
@@ -639,17 +718,84 @@ async function loadOpportunityContext(workspaceId: string, opportunityId: string
   const allEvidence = Array.from(byId.values());
   const activeEvidence = allEvidence.filter((e) => e.status === "active" && e.stale === 0 && e.revokedAt === null);
 
-  const contactsRows = await db
-    .select({ id: contacts.id, name: contacts.name, title: contacts.title })
+  const rawContactsRows = await db
+    .select({ id: contacts.id, name: contacts.name, title: contacts.title, email: contacts.email })
     .from(contacts)
     .where(eq(contacts.accountId, opp.accountId))
     .limit(20);
+
+  const suppressionRows = await db
+    .select({ addressOrDomain: suppressions.addressOrDomain, expiresAt: suppressions.expiresAt })
+    .from(suppressions)
+    .where(eq(suppressions.workspaceId, workspaceId));
+
+  const { allowed: contactsRows } = filterSuppressedContacts(rawContactsRows, suppressionRows);
 
   const roleHypothesesRows = await db
     .select({ roleTitle: roleHypotheses.roleTitle, rationale: roleHypotheses.rationale })
     .from(roleHypotheses)
     .where(eq(roleHypotheses.accountId, opp.accountId))
     .limit(10);
+
+  // Feature 04: Buying committee roles & members for this opportunity
+  const committeeRoleRows = await db
+    .select({
+      roleKey: committeeRoles.roleKey,
+      label: committeeRoles.roleLabel,
+      status: committeeRoles.status,
+      gapReason: committeeRoles.gapReason,
+      updatedAt: committeeRoles.updatedAt,
+    })
+    .from(committeeRoles)
+    .where(eq(committeeRoles.opportunityId, opp.id));
+
+  const committeeMemberRows = await db
+    .select({
+      id: committeeMembers.id,
+      contactId: committeeMembers.contactId,
+      personName: committeeMembers.personName,
+      roleKey: committeeMembers.roleKey,
+      status: committeeMembers.status,
+      updatedAt: committeeMembers.updatedAt,
+    })
+    .from(committeeMembers)
+    .where(eq(committeeMembers.opportunityId, opp.id));
+
+  const committeeFingerprint = [
+    ...committeeRoleRows.map((r) => `${r.roleKey}:${r.status}`).sort(),
+    ...committeeMemberRows
+      .filter((m) => m.status !== "archived")
+      .map((m) => `${m.id}:${m.roleKey}:${m.status}`)
+      .sort(),
+  ].join("|");
+
+  // Feature 05: Incumbent supplier records (non-rejected) for this account
+  const incumbentRows = await db
+    .select({
+      id: supplierRecords.id,
+      competitorName: competitors.name,
+      product: supplierRecords.product,
+      status: supplierRecords.status,
+      dateType: supplierRecords.dateType,
+      effectiveDate: supplierRecords.effectiveDate,
+      dateConfidence: supplierRecords.dateConfidence,
+      updatedAt: supplierRecords.updatedAt,
+    })
+    .from(supplierRecords)
+    .innerJoin(competitors, eq(supplierRecords.competitorId, competitors.id))
+    .where(and(eq(supplierRecords.workspaceId, workspaceId), eq(supplierRecords.accountId, opp.accountId)));
+
+  const activeIncumbents = incumbentRows.filter((r) => r.status !== "rejected");
+  const supplierFingerprint = activeIncumbents
+    .map(
+      (r) =>
+        `${r.id}:${r.status}:${r.dateType ?? ""}:${r.effectiveDate?.toISOString() ?? ""}:${r.dateConfidence}`,
+    )
+    .sort()
+    .join("|");
+
+  // Permitted account summary/notes on the account
+  const permittedNotes = acc.companySummary ? [acc.companySummary] : [];
 
   const [offerRow] = await db
     .select()
@@ -674,6 +820,12 @@ async function loadOpportunityContext(workspaceId: string, opportunityId: string
     activeEvidence,
     contactsRows,
     roleHypothesesRows,
+    committeeRoleRows,
+    committeeMemberRows,
+    committeeFingerprint,
+    incumbents: activeIncumbents,
+    supplierFingerprint,
+    permittedNotes,
     offer: {
       offering: offerRow?.offering ?? "",
       sellerCompany: offerRow?.sellerCompany ?? null,
@@ -761,6 +913,8 @@ export async function getOpportunityPlan(workspaceId: string, opportunityId: str
     activeEvidenceIds: activeSet,
     currentContactIds: contactSet,
     currentOfferVersion: ctx.offer.version,
+    currentCommitteeFingerprint: ctx.committeeFingerprint,
+    currentSupplierFingerprint: ctx.supplierFingerprint,
   });
 
   if (staleReasons.length > 0 && plan.status !== "stale") {
@@ -822,6 +976,9 @@ export async function generateOpportunityPlan(
       evidenceRows: ctx.activeEvidence,
       contactsRows: ctx.contactsRows,
       roleHypothesesRows: ctx.roleHypothesesRows,
+      committeeGaps: ctx.committeeRoleRows,
+      committeeMembers: ctx.committeeMemberRows,
+      incumbents: ctx.incumbents,
       offer: ctx.offer,
       ownerId: ctx.opp.ownerId ?? actorId,
     });
@@ -833,6 +990,9 @@ export async function generateOpportunityPlan(
       evidenceRows: ctx.activeEvidence,
       contactsRows: ctx.contactsRows,
       roleHypothesesRows: ctx.roleHypothesesRows,
+      committeeGaps: ctx.committeeRoleRows,
+      incumbents: ctx.incumbents,
+      permittedNotes: ctx.permittedNotes,
       offer: ctx.offer,
       instruction: input.instruction,
       fallback,
@@ -842,6 +1002,8 @@ export async function generateOpportunityPlan(
       evidenceIds: ctx.activeEvidence.map((e) => e.id),
       contactIds: ctx.contactsRows.map((c) => c.id),
       offerVersion: ctx.offer.version,
+      committeeFingerprint: ctx.committeeFingerprint,
+      supplierFingerprint: ctx.supplierFingerprint,
       capturedAt: new Date().toISOString(),
     };
 
@@ -1115,4 +1277,79 @@ export async function openDraftFromOpportunityPlan(workspaceId: string, planId: 
   });
 
   return { ok: true, draftId };
+}
+
+/**
+ * §04.1: Adds a discovery question from a Buying Committee gap into the opportunity's
+ * active 30-day plan revision (if a plan already exists).
+ */
+export async function addDiscoveryQuestionToPlan(
+  workspaceId: string,
+  opportunityId: string,
+  question: string,
+  actorId: string,
+) {
+  const trimmed = question.trim();
+  if (!trimmed) throw validationError("Discovery question cannot be empty.");
+
+  const db = getDb();
+  const [plan] = await db
+    .select()
+    .from(opportunityPlans)
+    .where(and(eq(opportunityPlans.opportunityId, opportunityId), eq(opportunityPlans.workspaceId, workspaceId)))
+    .limit(1);
+
+  if (!plan || !plan.currentRevisionId) {
+    return { ok: true, added: false, reason: "no_plan" as const };
+  }
+
+  const [rev] = await db
+    .select()
+    .from(opportunityPlanRevisions)
+    .where(eq(opportunityPlanRevisions.id, plan.currentRevisionId))
+    .limit(1);
+  if (!rev) {
+    return { ok: true, added: false, reason: "no_revision" as const };
+  }
+
+  const existingQuestions = rev.sectionsJson.conversation.discoveryQuestions;
+  if (existingQuestions.some((q) => q.trim().toLowerCase() === trimmed.toLowerCase())) {
+    return { ok: true, added: false, reason: "already_present" as const, planId: plan.id };
+  }
+
+  const updatedSections: OpportunityPlanSections = {
+    ...rev.sectionsJson,
+    conversation: {
+      ...rev.sectionsJson.conversation,
+      discoveryQuestions: [...existingQuestions.slice(0, 5), trimmed],
+    },
+  };
+
+  const nextRevId = newId("prv");
+  const nextRevNum = rev.revisionNumber + 1;
+  const now = new Date();
+
+  await db.insert(opportunityPlanRevisions).values({
+    id: nextRevId,
+    planId: plan.id,
+    revisionNumber: nextRevNum,
+    model: "committee-gap-question",
+    promptVersion: PROMPT_VERSION,
+    unitCost: 0,
+    sectionsJson: updatedSections,
+    userEdited: true,
+    createdBy: actorId,
+    createdAt: now,
+  });
+
+  await db
+    .update(opportunityPlans)
+    .set({
+      currentRevisionId: nextRevId,
+      version: sql`${opportunityPlans.version} + 1`,
+      updatedAt: now,
+    })
+    .where(eq(opportunityPlans.id, plan.id));
+
+  return { ok: true, added: true, planId: plan.id, revisionId: nextRevId };
 }

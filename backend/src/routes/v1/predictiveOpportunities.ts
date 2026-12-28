@@ -110,7 +110,7 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
+    requireCap(m, body.decision === "accept" ? "accept" : "review_evidence");
 
     const idempotencyKey =
       typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
@@ -138,7 +138,7 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
     return outcome.body;
   });
 
-  app.post("/v1/opportunities/:id/activities", { preHandler: authenticateRequired }, async (req) => {
+  app.post("/v1/opportunities/:id/activities", { preHandler: authenticateRequired }, async (req, reply) => {
     const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
     const body = z
       .object({
@@ -150,15 +150,28 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
+    requireCap(m, "qualify");
 
-    return logPredictiveOpportunityActivity({
+    const idempotencyKey =
+      typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    const outcome = await runIdempotent({
       workspaceId: wsId,
-      opportunityId: id,
-      actorId: m.userId,
-      kind: body.kind,
-      note: body.note,
+      routeKey: `POST /v1/opportunities/${id}/activities`,
+      idempotencyKey,
+      payload: body,
+      execute: async () => ({
+        statusCode: 200,
+        body: await logPredictiveOpportunityActivity({
+          workspaceId: wsId,
+          opportunityId: id,
+          actorId: m.userId,
+          kind: body.kind,
+          note: body.note,
+        }),
+      }),
     });
+    reply.status(outcome.statusCode);
+    return outcome.body;
   });
 
   app.patch("/v1/opportunities/:id/estimate", { preHandler: authenticateRequired }, async (req) => {

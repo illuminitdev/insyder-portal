@@ -21,6 +21,7 @@ import { reconcileUsage, refundResearchBudget, reserveResearchBudget } from "./b
 import { persistNormalizedEvidence } from "./evidence.js";
 import { createMonitorFromAccounts } from "./monitors.js";
 import { activeSuppressionSet } from "./suppressions.js";
+import { getBoss, JOB_MARKET_CREATE, wakeWorkers } from "../jobs/queue.js";
 
 export type CsvImportRowInput = {
   company: string;
@@ -40,44 +41,142 @@ export type CsvPreviewResult = {
 
 async function suggestCriteriaWithExa(offerText: string, website: string | null): Promise<Partial<MarketCriteria>> {
   let combinedText = offerText;
-  if (website && isExaConfigured()) {
+  let exaClient: Exa | null = null;
+  if (isExaConfigured()) {
+    exaClient = new Exa(getEnv().EXA_API_KEY.trim());
+    if (website) {
+      try {
+        const res = await exaClient.getContents([website], { text: { maxCharacters: 1500 } });
+        const pageText = (res.results?.[0] as { text?: string } | undefined)?.text ?? "";
+        if (pageText) combinedText = `${offerText} ${pageText}`.trim();
+      } catch {
+        // Best-effort Exa website lookup
+      }
+    }
+  }
+
+  // Try structured extraction via Exa Answer when configured
+  let aiProducts: string[] = [];
+  let aiTechnologies: string[] = [];
+  let aiIndustries: string[] = [];
+  let aiCountries: string[] = [];
+  let aiSizeBands: string[] = [];
+
+  if (exaClient && combinedText.trim().length > 0) {
     try {
-      const exa = new Exa(getEnv().EXA_API_KEY.trim());
-      const res = await exa.getContents([website], { text: { maxCharacters: 1200 } });
-      const pageText = (res.results?.[0] as { text?: string } | undefined)?.text ?? "";
-      if (pageText) combinedText = `${offerText} ${pageText}`.trim();
+      const ans = await exaClient.answer(
+        `Extract target market criteria from this B2B offer/website text:\n${combinedText.slice(0, 2000)}`,
+        {
+          text: false,
+          systemPrompt:
+            "Return strict JSON only with arrays: products, technologies, industries, countries (2-letter ISO codes like GB, US, DE, IN), sizeBands (from 1-50, 51-200, 201-1000, 1000+).",
+          outputSchema: {
+            type: "object",
+            properties: {
+              products: { type: "array", items: { type: "string" } },
+              technologies: { type: "array", items: { type: "string" } },
+              industries: { type: "array", items: { type: "string" } },
+              countries: { type: "array", items: { type: "string" } },
+              sizeBands: { type: "array", items: { type: "string" } },
+            },
+          },
+        },
+      );
+      let parsedObj: Record<string, unknown> | null = null;
+      if (typeof ans.answer === "string") {
+        const cleaned = ans.answer.trim().replace(/^```(?:json)?\s*/i, "").replace(/\s*```$/i, "");
+        const s = cleaned.indexOf("{");
+        const e = cleaned.lastIndexOf("}");
+        if (s >= 0 && e > s) parsedObj = JSON.parse(cleaned.slice(s, e + 1)) as Record<string, unknown>;
+      } else if (ans.answer && typeof ans.answer === "object") {
+        parsedObj = ans.answer as Record<string, unknown>;
+      }
+      if (parsedObj) {
+        const strArr = (v: unknown) =>
+          Array.isArray(v) ? v.filter((x): x is string => typeof x === "string" && x.trim().length > 0).slice(0, 6) : [];
+        aiProducts = strArr(parsedObj.products);
+        aiTechnologies = strArr(parsedObj.technologies);
+        aiIndustries = strArr(parsedObj.industries);
+        aiCountries = strArr(parsedObj.countries);
+        aiSizeBands = strArr(parsedObj.sizeBands);
+      }
     } catch {
-      // Best-effort Exa website lookup
+      // Fall back to deterministic extraction
     }
   }
 
   const lower = combinedText.toLowerCase();
-  const industries: string[] = [];
-  if (/health|medical|wellness|clinic|hospital/.test(lower)) industries.push("Healthcare");
-  if (/manufactur|factory|industrial|plant/.test(lower)) industries.push("Manufacturing");
-  if (/cloud|data center|colocation|connectivity|network|infra/.test(lower)) industries.push("Infrastructure");
-  if (/ai|machine learning|analytics|software|saas/.test(lower)) industries.push("Technology");
-  if (/finance|bank|fintech|insurance/.test(lower)) industries.push("Financial Services");
-  if (industries.length === 0) industries.push("Technology", "Enterprise");
+  const industries: string[] = [...aiIndustries];
+  if (industries.length === 0) {
+    if (/health|medical|wellness|clinic|hospital/.test(lower)) industries.push("Healthcare");
+    if (/manufactur|factory|industrial|plant/.test(lower)) industries.push("Manufacturing");
+    if (/cloud|data center|colocation|connectivity|network|infra/.test(lower)) industries.push("Infrastructure");
+    if (/ai|machine learning|analytics|software|saas/.test(lower)) industries.push("Technology");
+    if (/finance|bank|fintech|insurance/.test(lower)) industries.push("Financial Services");
+    if (industries.length === 0) industries.push("Technology", "Enterprise");
+  }
 
-  const countries: string[] = [];
-  if (/\b(uk|united kingdom|britain|london)\b/.test(lower)) countries.push("GB");
-  if (/\b(us|usa|united states|america)\b/.test(lower)) countries.push("US");
-  if (/\b(india|indian|bharat|bangalore|mumbai|delhi)\b/.test(lower)) countries.push("IN");
-  if (/\b(germany|deutschland|berlin|munich)\b/.test(lower)) countries.push("DE");
-  if (/\b(france|paris)\b/.test(lower)) countries.push("FR");
-  if (countries.length === 0) countries.push("GB", "US");
+  const countries: string[] = [...aiCountries];
+  if (countries.length === 0) {
+    if (/\b(uk|united kingdom|britain|london)\b/.test(lower)) countries.push("GB");
+    if (/\b(us|usa|united states|america)\b/.test(lower)) countries.push("US");
+    if (/\b(india|indian|bharat|bangalore|mumbai|delhi)\b/.test(lower)) countries.push("IN");
+    if (/\b(germany|deutschland|berlin|munich)\b/.test(lower)) countries.push("DE");
+    if (/\b(france|paris)\b/.test(lower)) countries.push("FR");
+    if (countries.length === 0) countries.push("GB", "US");
+  }
 
-  const sizeBands = /\b(enterprise|global|large|1000\+)\b/.test(lower)
-    ? ["201-1000", "1000+"]
-    : ["51-200", "201-1000"];
+  const sizeBands =
+    aiSizeBands.length > 0
+      ? aiSizeBands
+      : /\b(enterprise|global|large|1000\+)\b/.test(lower)
+        ? ["201-1000", "1000+"]
+        : ["51-200", "201-1000"];
+
+  const products: string[] = [...aiProducts];
+  if (products.length === 0) {
+    const productKeywords: Array<[RegExp, string]> = [
+      [/sd-wan|network|connectivity|wan|wifi|fiber/, "Managed Network & Connectivity"],
+      [/security|cyber|soc|zero trust|firewall|iam/, "Cybersecurity & Compliance"],
+      [/cloud|kubernetes|devops|hosting|iaas/, "Cloud Infrastructure"],
+      [/erp|crm|billing|workflow|automation/, "Enterprise Workflow Software"],
+      [/ai|analytics|data platform|bi|ml/, "AI & Data Analytics"],
+    ];
+    for (const [re, label] of productKeywords) {
+      if (re.test(lower)) products.push(label);
+    }
+    if (products.length === 0 && offerText.trim()) {
+      products.push(offerText.trim().slice(0, 60));
+    }
+  }
+
+  const technologies: string[] = [...aiTechnologies];
+  if (technologies.length === 0) {
+    const techKeywords: Array<[RegExp, string]> = [
+      [/\baws\b|amazon web services/, "AWS"],
+      [/\bazure\b/, "Microsoft Azure"],
+      [/\bgcp\b|google cloud/, "Google Cloud"],
+      [/\bcisco\b/, "Cisco"],
+      [/\bkubernetes\b|\bk8s\b/, "Kubernetes"],
+      [/\bsalesforce\b/, "Salesforce"],
+      [/\bhubspot\b/, "HubSpot"],
+      [/\bsap\b/, "SAP"],
+      [/\bsnowflake\b/, "Snowflake"],
+      [/\bservicenow\b/, "ServiceNow"],
+      [/\bfortinet\b/, "Fortinet"],
+      [/\bpalo alto\b/, "Palo Alto Networks"],
+    ];
+    for (const [re, label] of techKeywords) {
+      if (re.test(lower)) technologies.push(label);
+    }
+  }
 
   return {
-    products: [],
+    products,
     industries,
     countries,
     sizeBands,
-    technologies: [],
+    technologies,
   };
 }
 
@@ -303,6 +402,200 @@ async function discoverMarketAccountsWithExa(criteria: MarketCriteria): Promise<
   }
 }
 
+export type MarketCreationJobData = {
+  tenantId: string;
+  workspaceId: string;
+  userId: string;
+  marketId: string;
+  jobId: string;
+  reviewedCriteria: MarketCriteria;
+  reservedUnits: number;
+  csvRows?: CsvImportRowInput[];
+  approvedSubsidiaries?: CsvImportRowInput[];
+};
+
+export async function executeMarketCreation(input: MarketCreationJobData) {
+  const db = getDb();
+  const now = new Date();
+  const { tenantId, workspaceId, marketId, jobId, reviewedCriteria, reservedUnits } = input;
+
+  try {
+    await db
+      .update(researchRuns)
+      .set({ status: "running", progressPct: 15, startedAt: now })
+      .where(eq(researchRuns.id, jobId));
+
+    // Resolve existing workspace accounts + CSV rows into market_accounts
+    const existingWorkspaceAccounts = await db
+      .select()
+      .from(accounts)
+      .where(
+        and(
+          eq(accounts.workspaceId, workspaceId),
+          isNull(accounts.archivedAt),
+          isNull(accounts.deletedAt),
+        ),
+      );
+
+    const byDomain = new Map(
+      existingWorkspaceAccounts.filter((a) => a.domain).map((a) => [a.domain!.toLowerCase(), a]),
+    );
+    const byName = new Map(existingWorkspaceAccounts.map((a) => [a.name.trim().toLowerCase(), a]));
+
+    const candidateAccountIds = new Set<string>();
+    for (const acc of existingWorkspaceAccounts) {
+      const { fitIndustry, fitSize } = evaluateFit(acc, reviewedCriteria);
+      if (fitIndustry || fitSize || (acc.country && reviewedCriteria.countries.includes(acc.country))) {
+        candidateAccountIds.add(acc.id);
+      }
+    }
+
+    if (input.csvRows && input.csvRows.length > 0) {
+      const previewRes = await previewCsvImport(workspaceId, input.csvRows);
+      for (const row of previewRes.additions) {
+        let accId = row.existingAccountId;
+        if (!accId) {
+          accId = newId();
+          const newAcc = {
+            id: accId,
+            tenantId,
+            workspaceId,
+            name: row.company,
+            domain: row.domain,
+            country: row.country,
+            source: "import",
+            customerStatus: "prospect",
+            createdAt: now,
+            updatedAt: now,
+          };
+          await db.insert(accounts).values(newAcc);
+          if (row.domain) byDomain.set(row.domain, newAcc as typeof existingWorkspaceAccounts[number]);
+          byName.set(row.company.toLowerCase(), newAcc as typeof existingWorkspaceAccounts[number]);
+        }
+        candidateAccountIds.add(accId);
+      }
+    }
+
+    if (input.approvedSubsidiaries && input.approvedSubsidiaries.length > 0) {
+      for (const sub of input.approvedSubsidiaries) {
+        const dom = companyDomain(sub.domain ?? null);
+        const existingSub = dom ? byDomain.get(dom) : undefined;
+        let accId = existingSub?.id;
+        if (!accId) {
+          accId = newId();
+          const newAcc = {
+            id: accId,
+            tenantId,
+            workspaceId,
+            name: sub.company.trim(),
+            domain: dom,
+            country: sub.country ? normalizeCountry(sub.country) : null,
+            source: "market_map",
+            customerStatus: "prospect",
+            createdAt: now,
+            updatedAt: now,
+          };
+          await db.insert(accounts).values(newAcc);
+          if (dom) byDomain.set(dom, newAcc as typeof existingWorkspaceAccounts[number]);
+        }
+        candidateAccountIds.add(accId);
+      }
+    }
+
+    // Discover matching companies via Exa + Gemini when configured
+    const discoveredCompanies = await discoverMarketAccountsWithExa(reviewedCriteria);
+    for (const comp of discoveredCompanies) {
+      const existingAcc = byDomain.get(comp.domain.toLowerCase()) ?? byName.get(comp.name.toLowerCase());
+      if (existingAcc) {
+        candidateAccountIds.add(existingAcc.id);
+        continue;
+      }
+      const accId = newId();
+      const newAcc = {
+        id: accId,
+        tenantId,
+        workspaceId,
+        name: comp.name,
+        domain: comp.domain,
+        country: comp.country,
+        industry: comp.industry,
+        sizeBand: comp.sizeBand,
+        companySummary: comp.companySummary,
+        source: "market_map",
+        customerStatus: "prospect",
+        createdAt: now,
+        updatedAt: now,
+      };
+      await db.insert(accounts).values(newAcc);
+      byDomain.set(comp.domain.toLowerCase(), newAcc as typeof existingWorkspaceAccounts[number]);
+      byName.set(comp.name.toLowerCase(), newAcc as typeof existingWorkspaceAccounts[number]);
+      candidateAccountIds.add(accId);
+    }
+
+    // Re-query involved accounts and upsert unique (market_id, account_id) rows
+    if (candidateAccountIds.size > 0) {
+      const accRows = await db
+        .select()
+        .from(accounts)
+        .where(inArray(accounts.id, [...candidateAccountIds]));
+
+      for (const acc of accRows) {
+        const fit = evaluateFit(acc, reviewedCriteria);
+        const status = acc.customerStatus !== "prospect" ? "excluded" : "eligible";
+        await db
+          .insert(marketAccounts)
+          .values({
+            id: newId(),
+            tenantId,
+            workspaceId,
+            marketId,
+            accountId: acc.id,
+            fitIndustry: fit.fitIndustry,
+            fitSize: fit.fitSize,
+            fitReasonsJson: fit.reasons,
+            status,
+          })
+          .onConflictDoNothing();
+      }
+    }
+
+    const actualUnits = isExaConfigured() ? 1 : 0;
+    await reconcileUsage(tenantId, reservedUnits, actualUnits);
+
+    const completedAt = new Date();
+    await db
+      .update(markets)
+      .set({ lastSnapshotAt: completedAt, updatedAt: completedAt })
+      .where(eq(markets.id, marketId));
+
+    await db
+      .update(researchRuns)
+      .set({
+        status: "completed",
+        progressPct: 100,
+        budgetActual: actualUnits,
+        resultJson: JSON.stringify({ marketId, accountsMatched: candidateAccountIds.size }),
+        completedAt,
+      })
+      .where(eq(researchRuns.id, jobId));
+
+    return { marketId, jobId, status: "complete" as const };
+  } catch (err) {
+    await refundResearchBudget(tenantId, reservedUnits);
+    await db
+      .update(researchRuns)
+      .set({
+        status: "failed",
+        budgetActual: 0,
+        errorMessage: err instanceof Error ? err.message : "Market discovery failed",
+        completedAt: new Date(),
+      })
+      .where(eq(researchRuns.id, jobId))
+      .catch(() => undefined);
+    throw err;
+  }
+}
+
 export async function createMarket(input: {
   tenantId: string;
   workspaceId: string;
@@ -336,201 +629,60 @@ export async function createMarket(input: {
   const jobId = newId();
   const now = new Date();
 
-  try {
-    await db.insert(markets).values({
-      id: marketId,
-      tenantId: input.tenantId,
-      workspaceId: input.workspaceId,
-      name: input.name.trim(),
-      website: input.reviewedCriteria.website ?? preview.website ?? null,
-      offerText: input.reviewedCriteria.offer.trim(),
-      reviewedCriteriaJson: input.reviewedCriteria,
-      filtersJson: {},
-      ownerId: input.userId,
-      unitCap: reservedUnits,
-      lastJobId: jobId,
-      lastSnapshotAt: now,
-      createdAt: now,
-      updatedAt: now,
-    });
+  await db.insert(markets).values({
+    id: marketId,
+    tenantId: input.tenantId,
+    workspaceId: input.workspaceId,
+    name: input.name.trim(),
+    website: input.reviewedCriteria.website ?? preview.website ?? null,
+    offerText: input.reviewedCriteria.offer.trim(),
+    reviewedCriteriaJson: input.reviewedCriteria,
+    filtersJson: {},
+    ownerId: input.userId,
+    unitCap: reservedUnits,
+    lastJobId: jobId,
+    lastSnapshotAt: now,
+    createdAt: now,
+    updatedAt: now,
+  });
 
-    await db.insert(researchRuns).values({
-      id: jobId,
-      tenantId: input.tenantId,
-      workspaceId: input.workspaceId,
-      status: "running",
-      query: input.reviewedCriteria.offer,
-      mode: "market_discovery",
-      filtersJson: JSON.stringify(input.reviewedCriteria),
-      budgetReserved: reservedUnits,
-      progressPct: 10,
-      createdBy: input.userId,
-      startedAt: now,
-    });
+  await db.insert(researchRuns).values({
+    id: jobId,
+    tenantId: input.tenantId,
+    workspaceId: input.workspaceId,
+    status: "queued",
+    query: input.reviewedCriteria.offer,
+    mode: "market_discovery",
+    filtersJson: JSON.stringify(input.reviewedCriteria),
+    budgetReserved: reservedUnits,
+    progressPct: 0,
+    createdBy: input.userId,
+  });
 
-    // Resolve existing workspace accounts + CSV rows into market_accounts
-    const existingWorkspaceAccounts = await db
-      .select()
-      .from(accounts)
-      .where(
-        and(
-          eq(accounts.workspaceId, input.workspaceId),
-          isNull(accounts.archivedAt),
-          isNull(accounts.deletedAt),
-        ),
-      );
+  const jobData: MarketCreationJobData = {
+    tenantId: input.tenantId,
+    workspaceId: input.workspaceId,
+    userId: input.userId,
+    marketId,
+    jobId,
+    reviewedCriteria: input.reviewedCriteria,
+    reservedUnits,
+    csvRows: input.csvRows,
+    approvedSubsidiaries: input.approvedSubsidiaries,
+  };
 
-    const byDomain = new Map(
-      existingWorkspaceAccounts.filter((a) => a.domain).map((a) => [a.domain!.toLowerCase(), a]),
-    );
-    const byName = new Map(existingWorkspaceAccounts.map((a) => [a.name.trim().toLowerCase(), a]));
-
-    const candidateAccountIds = new Set<string>();
-    for (const acc of existingWorkspaceAccounts) {
-      const { fitIndustry, fitSize } = evaluateFit(acc, input.reviewedCriteria);
-      if (fitIndustry || fitSize || (acc.country && input.reviewedCriteria.countries.includes(acc.country))) {
-        candidateAccountIds.add(acc.id);
-      }
+  if (!process.env.VITEST) {
+    try {
+      const boss = await getBoss();
+      await boss.send(JOB_MARKET_CREATE, jobData, { singletonKey: jobId });
+      wakeWorkers();
+      return { marketId, jobId, status: "queued" as const };
+    } catch {
+      // Fall back to inline execution if pg-boss is not running
     }
-
-    if (input.csvRows && input.csvRows.length > 0) {
-      const previewRes = await previewCsvImport(input.workspaceId, input.csvRows);
-      for (const row of previewRes.additions) {
-        let accId = row.existingAccountId;
-        if (!accId) {
-          accId = newId();
-          const newAcc = {
-            id: accId,
-            tenantId: input.tenantId,
-            workspaceId: input.workspaceId,
-            name: row.company,
-            domain: row.domain,
-            country: row.country,
-            source: "import",
-            customerStatus: "prospect",
-            createdAt: now,
-            updatedAt: now,
-          };
-          await db.insert(accounts).values(newAcc);
-          if (row.domain) byDomain.set(row.domain, newAcc as typeof existingWorkspaceAccounts[number]);
-          byName.set(row.company.toLowerCase(), newAcc as typeof existingWorkspaceAccounts[number]);
-        }
-        candidateAccountIds.add(accId);
-      }
-    }
-
-    if (input.approvedSubsidiaries && input.approvedSubsidiaries.length > 0) {
-      for (const sub of input.approvedSubsidiaries) {
-        const dom = companyDomain(sub.domain ?? null);
-        const existingSub = dom ? byDomain.get(dom) : undefined;
-        let accId = existingSub?.id;
-        if (!accId) {
-          accId = newId();
-          const newAcc = {
-            id: accId,
-            tenantId: input.tenantId,
-            workspaceId: input.workspaceId,
-            name: sub.company.trim(),
-            domain: dom,
-            country: sub.country ? normalizeCountry(sub.country) : null,
-            source: "market_map",
-            customerStatus: "prospect",
-            createdAt: now,
-            updatedAt: now,
-          };
-          await db.insert(accounts).values(newAcc);
-          if (dom) byDomain.set(dom, newAcc as typeof existingWorkspaceAccounts[number]);
-        }
-        candidateAccountIds.add(accId);
-      }
-    }
-
-    // Discover matching companies via Exa + Gemini when configured
-    const discoveredCompanies = await discoverMarketAccountsWithExa(input.reviewedCriteria);
-    for (const comp of discoveredCompanies) {
-      const existingAcc = byDomain.get(comp.domain.toLowerCase()) ?? byName.get(comp.name.toLowerCase());
-      if (existingAcc) {
-        candidateAccountIds.add(existingAcc.id);
-        continue;
-      }
-      const accId = newId();
-      const newAcc = {
-        id: accId,
-        tenantId: input.tenantId,
-        workspaceId: input.workspaceId,
-        name: comp.name,
-        domain: comp.domain,
-        country: comp.country,
-        industry: comp.industry,
-        sizeBand: comp.sizeBand,
-        companySummary: comp.companySummary,
-        source: "market_map",
-        customerStatus: "prospect",
-        createdAt: now,
-        updatedAt: now,
-      };
-      await db.insert(accounts).values(newAcc);
-      byDomain.set(comp.domain.toLowerCase(), newAcc as typeof existingWorkspaceAccounts[number]);
-      byName.set(comp.name.toLowerCase(), newAcc as typeof existingWorkspaceAccounts[number]);
-      candidateAccountIds.add(accId);
-    }
-
-    // Re-query involved accounts and upsert unique (market_id, account_id) rows
-    if (candidateAccountIds.size > 0) {
-      const accRows = await db
-        .select()
-        .from(accounts)
-        .where(inArray(accounts.id, [...candidateAccountIds]));
-
-      for (const acc of accRows) {
-        const fit = evaluateFit(acc, input.reviewedCriteria);
-        const status = acc.customerStatus !== "prospect" ? "excluded" : "eligible";
-        await db
-          .insert(marketAccounts)
-          .values({
-            id: newId(),
-            tenantId: input.tenantId,
-            workspaceId: input.workspaceId,
-            marketId,
-            accountId: acc.id,
-            fitIndustry: fit.fitIndustry,
-            fitSize: fit.fitSize,
-            fitReasonsJson: fit.reasons,
-            status,
-          })
-          .onConflictDoNothing();
-      }
-    }
-
-    const actualUnits = isExaConfigured() ? 1 : 0;
-    await reconcileUsage(input.tenantId, reservedUnits, actualUnits);
-
-    await db
-      .update(researchRuns)
-      .set({
-        status: "completed",
-        progressPct: 100,
-        budgetActual: actualUnits,
-        resultJson: JSON.stringify({ marketId, accountsMatched: candidateAccountIds.size }),
-        completedAt: new Date(),
-      })
-      .where(eq(researchRuns.id, jobId));
-
-    return { marketId, jobId, status: "complete" as const };
-  } catch (err) {
-    await refundResearchBudget(input.tenantId, reservedUnits);
-    await db
-      .update(researchRuns)
-      .set({
-        status: "failed",
-        budgetActual: 0,
-        errorMessage: err instanceof Error ? err.message : "Market discovery failed",
-        completedAt: new Date(),
-      })
-      .where(eq(researchRuns.id, jobId))
-      .catch(() => undefined);
-    throw err;
   }
+
+  return executeMarketCreation(jobData);
 }
 
 export type MarketAccountViewRow = {

@@ -110,3 +110,18 @@ export function createCommitteeGapTask(workspaceId: string, opportunityId: strin
     },
   );
 }
+
+export function createCommitteeGapQuestion(
+  workspaceId: string,
+  opportunityId: string,
+  roleKey: string,
+  question?: string,
+) {
+  return api<{ ok: boolean; added: boolean; reason?: string; planId?: string; question: string }>(
+    `/v1/opportunities/${encodeURIComponent(opportunityId)}/committee/gap-question`,
+    {
+      method: "POST",
+      body: JSON.stringify({ workspaceId, roleKey, question }),
+    },
+  );
+}

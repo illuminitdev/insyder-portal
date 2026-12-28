@@ -290,7 +290,20 @@ export function RegionalMap({
                   stroke={activeRegion ? "#0E6B67" : "#CBD5E1"}
                   strokeWidth={activeRegion ? 1.1 : 0.6}
                   className={activeRegion ? "cursor-pointer transition-colors hover:fill-[#CDE4E1]" : undefined}
+                  tabIndex={activeRegion ? 0 : undefined}
+                  role={activeRegion ? "button" : undefined}
+                  aria-label={activeRegion ? `Filter by ${activeRegion.region} (${activeRegion.count} accounts)` : undefined}
                   onClick={activeRegion ? () => handleMapRegionClick(activeRegion.region) : undefined}
+                  onKeyDown={
+                    activeRegion
+                      ? (e) => {
+                          if (e.key === "Enter" || e.key === " ") {
+                            e.preventDefault();
+                            handleMapRegionClick(activeRegion.region);
+                          }
+                        }
+                      : undefined
+                  }
                 />
               );
             })}
@@ -303,7 +316,16 @@ export function RegionalMap({
               <g
                 key={`bubble-${c.region}`}
                 transform={`translate(${c.x}, ${c.y})`}
+                tabIndex={0}
+                role="button"
+                aria-label={`${c.label} (${c.region}): ${c.count} accounts — press Enter to filter`}
                 onClick={() => handleMapRegionClick(c.region)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    handleMapRegionClick(c.region);
+                  }
+                }}
                 style={{ cursor: "pointer" }}
               >
                 <title>
