@@ -109,6 +109,7 @@ export function RegionalMap({
   rows,
   unknownCount,
   selectedTerritories,
+  maxRegionCount,
   onToggleTerritory,
   onClearTerritories,
   onSelectAccount,
@@ -282,13 +283,18 @@ export function RegionalMap({
               const d = pathGenerator(geo) ?? "";
               if (!d) return null;
 
+              const ratio = activeRegion ? Math.min(1, Math.max(0.15, activeRegion.count / Math.max(1, maxRegionCount))) : 0;
+              const shadedFill = activeRegion
+                ? `rgba(14, 107, 103, ${(0.18 + ratio * 0.45).toFixed(2)})`
+                : "#FFFFFF";
+
               return (
                 <path
                   key={iso || i}
                   d={d}
-                  fill={isSelected ? "#CDE4E1" : activeRegion ? "#DCECE9" : "#FFFFFF"}
-                  stroke={activeRegion ? "#0E6B67" : "#CBD5E1"}
-                  strokeWidth={activeRegion ? 1.1 : 0.6}
+                  fill={isSelected ? "#0E6B67" : shadedFill}
+                  stroke={isSelected ? "#0D1B2A" : activeRegion ? "#0E6B67" : "#CBD5E1"}
+                  strokeWidth={isSelected ? 1.5 : activeRegion ? 1.1 : 0.6}
                   className={activeRegion ? "cursor-pointer transition-colors hover:fill-[#CDE4E1]" : undefined}
                   tabIndex={activeRegion ? 0 : undefined}
                   role={activeRegion ? "button" : undefined}

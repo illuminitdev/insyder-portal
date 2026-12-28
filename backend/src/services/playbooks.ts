@@ -62,6 +62,7 @@ export const playbookRulesSchema = z.object({
       message: `Use at most ${REQUIRED_PHRASE_MAX_WORDS} words`,
     })
     .optional(),
+  offerId: z.string().trim().max(120).optional(),
   primaryEventType: z.string().trim().max(80).optional(),
   supportingEventTypes: z.array(z.string().trim().max(80)).max(20).optional(),
 });
@@ -84,6 +85,8 @@ export const BUILT_IN_PLAYBOOKS: Array<{ name: string; templateKey: string; rule
       countries: [],
       industries: [],
       eventWindowDays: null,
+      primaryEventType: "new_facility",
+      supportingEventTypes: ["network_recruitment", "expansion", "infra_hiring"],
     },
   },
   {
@@ -97,6 +100,8 @@ export const BUILT_IN_PLAYBOOKS: Array<{ name: string; templateKey: string; rule
       countries: [],
       industries: [],
       eventWindowDays: null,
+      primaryEventType: "new_facility",
+      supportingEventTypes: ["network_recruitment", "expansion", "infra_hiring"],
     },
   },
   {
@@ -110,6 +115,8 @@ export const BUILT_IN_PLAYBOOKS: Array<{ name: string; templateKey: string; rule
       countries: [],
       industries: [],
       eventWindowDays: null,
+      primaryEventType: "new_facility",
+      supportingEventTypes: ["network_recruitment", "expansion", "infra_hiring"],
     },
   },
   {
@@ -123,6 +130,8 @@ export const BUILT_IN_PLAYBOOKS: Array<{ name: string; templateKey: string; rule
       countries: [],
       industries: [],
       eventWindowDays: null,
+      primaryEventType: "new_facility",
+      supportingEventTypes: ["network_recruitment", "expansion", "infra_hiring"],
     },
   },
   {
@@ -136,6 +145,8 @@ export const BUILT_IN_PLAYBOOKS: Array<{ name: string; templateKey: string; rule
       countries: [],
       industries: [],
       eventWindowDays: null,
+      primaryEventType: "new_facility",
+      supportingEventTypes: ["network_recruitment", "expansion", "infra_hiring"],
     },
   },
 ];

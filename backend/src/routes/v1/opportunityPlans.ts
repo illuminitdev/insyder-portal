@@ -4,14 +4,27 @@ import { authenticateRequired } from "../../middleware/authenticate.js";
 import { loadMembership, requireCap } from "../../middleware/requireMembership.js";
 import {
   approveOpportunityPlan,
+  createManualOpportunityPlan,
   estimateOpportunityPlan,
   generateOpportunityPlan,
   getOpportunityPlan,
   openDraftFromOpportunityPlan,
+  restoreOpportunityPlanRevision,
   updateOpportunityPlan,
 } from "../../services/opportunityPlans.js";
-import { validationError } from "../../utils/errors.js";
+import { unprocessable, validationError } from "../../utils/errors.js";
 import { runIdempotent } from "../../utils/idempotency.js";
+
+function parseField<S extends z.ZodTypeAny>(schema: S, data: unknown): z.output<S> {
+  const res = schema.safeParse(data);
+  if (!res.success) {
+    throw unprocessable(
+      res.error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; "),
+      { issues: res.error.issues.map((i) => ({ path: i.path, message: i.message })) },
+    );
+  }
+  return res.data as z.output<S>;
+}
 
 function resolveWorkspaceId(req: FastifyRequest, explicit?: string): string {
   const headerWs = typeof req.headers["x-workspace-id"] === "string" ? req.headers["x-workspace-id"].trim() : "";
@@ -44,13 +57,15 @@ export async function opportunityPlanRoutes(app: FastifyInstance) {
 
   app.post("/v1/opportunities/:id/plans", { preHandler: authenticateRequired }, async (req, reply) => {
     const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
-    const body = z
-      .object({
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         confirmCost: z.boolean().default(false),
+        preserveUserEdits: z.boolean().optional(),
         instruction: z.string().trim().max(1000).optional(),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
@@ -71,15 +86,42 @@ export async function opportunityPlanRoutes(app: FastifyInstance) {
     return out.body;
   });
 
+  app.post("/v1/opportunities/:id/plans/manual", { preHandler: authenticateRequired }, async (req, reply) => {
+    const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
+    const body = parseField(z.object({ workspaceId: z.string().trim().optional() }), req.body ?? {});
+    const wsId = resolveWorkspaceId(req, body.workspaceId);
+    const m = await loadMembership(req, wsId);
+    requireCap(m, "qualify");
+    const created = await createManualOpportunityPlan(wsId, id, m.userId);
+    reply.status(201);
+    return created;
+  });
+
+  app.post("/v1/plans/:id/restore", { preHandler: authenticateRequired }, async (req) => {
+    const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
+    const body = parseField(
+      z.object({
+        workspaceId: z.string().trim().optional(),
+        revisionId: z.string().trim().min(1),
+      }),
+      req.body ?? {},
+    );
+    const wsId = resolveWorkspaceId(req, body.workspaceId);
+    const m = await loadMembership(req, wsId);
+    requireCap(m, "qualify");
+    return restoreOpportunityPlanRevision(wsId, id, body.revisionId, m.userId);
+  });
+
   app.patch("/v1/plans/:id", { preHandler: authenticateRequired }, async (req) => {
     const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
-    const body = z
-      .object({
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         expectedVersion: z.coerce.number().int().min(1),
         sections: z.any(),
-      })
-      .parse(req.body);
+      }),
+      req.body ?? {},
+    );
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);

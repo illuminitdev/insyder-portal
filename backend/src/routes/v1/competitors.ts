@@ -9,6 +9,7 @@ import {
 import { authenticateRequired } from "../../middleware/authenticate.js";
 import { loadMembership, requireCap } from "../../middleware/requireMembership.js";
 import {
+  acknowledgeSupplierReminder,
   addSupplierAccountToMarket,
   createCompetitor,
   createSupplierEvent,
@@ -18,11 +19,23 @@ import {
   discoverSupplierSignalsWithExa,
   listCompetitors,
   listSupplierEvents,
+  supplierMentionKinds,
   updateCompetitor,
   updateSupplierEvent,
 } from "../../services/competitors.js";
-import { validationError } from "../../utils/errors.js";
+import { unprocessable, validationError } from "../../utils/errors.js";
 import { runIdempotent } from "../../utils/idempotency.js";
+
+function parseField<S extends z.ZodTypeAny>(schema: S, data: unknown): z.output<S> {
+  const res = schema.safeParse(data);
+  if (!res.success) {
+    throw unprocessable(
+      res.error.issues.map((i) => (i.path.length ? `${i.path.join(".")}: ${i.message}` : i.message)).join("; "),
+      { issues: res.error.issues.map((i) => ({ path: i.path, message: i.message })) },
+    );
+  }
+  return res.data as z.output<S>;
+}
 
 function resolveWorkspaceId(req: FastifyRequest, explicit?: string): string {
   const headerWs = typeof req.headers["x-workspace-id"] === "string" ? req.headers["x-workspace-id"].trim() : "";
@@ -45,15 +58,16 @@ export async function competitorRoutes(app: FastifyInstance) {
   });
 
   app.post("/v1/competitors", { preHandler: authenticateRequired }, async (req, reply) => {
-    const body = z
-      .object({
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         name: z.string().trim().min(1).max(160),
         aliases: z.array(z.string().trim().min(1).max(160)).optional(),
         products: z.array(z.string().trim().min(1).max(160)).optional(),
         relatedOffers: z.array(z.string().trim().min(1).max(160)).optional(),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
     requireCap(m, "qualify");
@@ -106,8 +120,8 @@ export async function competitorRoutes(app: FastifyInstance) {
   });
 
   app.post("/v1/supplier-events", { preHandler: authenticateRequired }, async (req, reply) => {
-    const body = z
-      .object({
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         accountId: z.string().trim().min(1),
         competitorId: z.string().trim().min(1),
@@ -121,10 +135,11 @@ export async function competitorRoutes(app: FastifyInstance) {
         sourceUrl: z.string().trim().max(500).nullable().optional(),
         sourcePublisher: z.string().trim().max(200).nullable().optional(),
         sourceExcerpt: z.string().trim().max(600).nullable().optional(),
-        mentionKind: z.string().trim().max(60).nullable().optional(),
+        mentionKind: z.enum(supplierMentionKinds).nullable().optional(),
         idempotencyKey: z.string().trim().max(160).nullable().optional(),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
     requireCap(m, "qualify");
@@ -144,8 +159,8 @@ export async function competitorRoutes(app: FastifyInstance) {
 
   app.patch("/v1/supplier-events/:id", { preHandler: authenticateRequired }, async (req, reply) => {
     const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
-    const body = z
-      .object({
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         version: z.number().int().positive().optional(),
         status: z.enum(supplierStatuses).optional(),
@@ -154,10 +169,12 @@ export async function competitorRoutes(app: FastifyInstance) {
         effectiveDate: z.string().trim().nullable().optional(),
         dateConfidence: z.enum(supplierDateConfidences).optional(),
         extensionClause: z.string().trim().max(400).nullable().optional(),
+        mentionKind: z.enum(supplierMentionKinds).nullable().optional(),
         rejectionReason: z.string().trim().max(400).nullable().optional(),
         replacementNotice: z.boolean().optional(),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
     requireCap(m, "qualify");
@@ -229,5 +246,14 @@ export async function competitorRoutes(app: FastifyInstance) {
     const m = await loadMembership(req, wsId);
     requireCap(m, "view_accounts");
     return deleteSupplierAccountGroup(wsId, q.competitorId, q.accountId);
+  });
+
+  app.post("/v1/supplier-reminders/:id/acknowledge", { preHandler: authenticateRequired }, async (req) => {
+    const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
+    const body = parseField(z.object({ workspaceId: z.string().trim().optional() }), req.body ?? {});
+    const wsId = resolveWorkspaceId(req, body.workspaceId);
+    const m = await loadMembership(req, wsId);
+    requireCap(m, "view_accounts");
+    return acknowledgeSupplierReminder(wsId, id);
   });
 }

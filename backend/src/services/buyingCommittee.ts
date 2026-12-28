@@ -2,6 +2,7 @@ import { and, asc, desc, eq, isNull, or } from "drizzle-orm";
 import { getDb } from "../db/client.js";
 import {
   accounts,
+  activities,
   committeeMembers,
   committeeRelationships,
   committeeRoles,
@@ -17,7 +18,7 @@ import {
   type CommitteeRelationshipKind,
   type CommitteeRoleStatus,
 } from "../db/schema/index.js";
-import { notFound, validationError } from "../utils/errors.js";
+import { notFound, unprocessable } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
 import { addDiscoveryQuestionToPlan } from "./opportunityPlans.js";
 
@@ -29,7 +30,7 @@ export type CoverageSummary = {
 };
 
 /**
- * Spec §04.2: coverage = confirmed required roles / in-scope required roles ("—" when denominator is 0).
+ * Spec §04.2: coverage = confirmed required roles / in-scope required roles ("-" when denominator is 0).
  */
 export function computeCommitteeCoverage(
   roles: Array<{ roleKey: string; required: boolean; status: CommitteeRoleStatus }>,
@@ -38,7 +39,7 @@ export function computeCommitteeCoverage(
   const inScopeRequired = roles.filter((r) => r.required && r.status !== "out_of_scope");
   const totalRequired = inScopeRequired.length;
   if (totalRequired === 0) {
-    return { confirmed: 0, totalRequired: 0, ratio: null, display: "—" };
+    return { confirmed: 0, totalRequired: 0, ratio: null, display: "-" };
   }
 
   const confirmedRoleKeys = new Set(
@@ -242,6 +243,66 @@ async function syncRoleStatuses(opportunityId: string) {
   }
 }
 
+/**
+ * Detects conflicting evidence on committee roles (e.g. multiple confirmed stakeholders for a single-seat role
+ * or a human-rejected stakeholder that also appears in active contacts).
+ */
+export function detectCommitteeConflicts(
+  roles: Array<{ roleKey: string; roleLabel: string }>,
+  members: Array<{
+    id: string;
+    contactId: string | null;
+    personName: string;
+    roleKey: string;
+    status: CommitteeMemberStatus;
+    influence: CommitteeInfluenceLevel;
+  }>,
+  availableContacts: Array<{ id: string; name: string; buyingRole: string; title: string | null }>,
+): Array<{ roleKey: string; message: string }> {
+  const conflicts: Array<{ roleKey: string; message: string }> = [];
+  const labelByKey = new Map(roles.map((r) => [r.roleKey, r.roleLabel]));
+
+  const confirmedByRole = new Map<string, typeof members>();
+  for (const m of members) {
+    if (m.status === "confirmed") {
+      const list = confirmedByRole.get(m.roleKey) ?? [];
+      list.push(m);
+      confirmedByRole.set(m.roleKey, list);
+    }
+  }
+
+  for (const [roleKey, list] of confirmedByRole.entries()) {
+    if (list.length > 1) {
+      const distinctLevels = new Set(list.map((m) => m.influence).filter((i) => i !== "unknown"));
+      if (distinctLevels.size > 1 || roleKey === "economic_buyer" || roleKey === "decision_maker") {
+        conflicts.push({
+          roleKey,
+          message: `Multiple confirmed stakeholders for ${labelByKey.get(roleKey) ?? roleKey}: ${list
+            .map((m) => m.personName)
+            .join(" vs. ")}. Verify primary authority.`,
+        });
+      }
+    }
+  }
+
+  for (const m of members) {
+    if (m.status !== "rejected") continue;
+    const stillSuggested = availableContacts.find(
+      (c) =>
+        (m.contactId && c.id === m.contactId) ||
+        c.name.trim().toLowerCase() === m.personName.trim().toLowerCase(),
+    );
+    if (stillSuggested && mapContactToCommitteeRoleKey(stillSuggested.buyingRole, stillSuggested.title) === m.roleKey) {
+      conflicts.push({
+        roleKey: m.roleKey,
+        message: `${m.personName} was rejected for ${labelByKey.get(m.roleKey) ?? m.roleKey} but is still listed as ${stillSuggested.buyingRole || stillSuggested.title || "a matching contact"}.`,
+      });
+    }
+  }
+
+  return conflicts;
+}
+
 export async function getBuyingCommittee(workspaceId: string, opportunityId: string) {
   const { opp, acc } = await loadOppAndAccount(workspaceId, opportunityId);
   await ensureDefaultRoles(opp.tenantId, workspaceId, opp.id, acc.id);
@@ -258,6 +319,7 @@ export async function getBuyingCommittee(workspaceId: string, opportunityId: str
 
   const { allowed: availableContacts, excludedCount: suppressedCount } = filterSuppressedContacts(rawContacts, suppRows);
   const coverage = computeCommitteeCoverage(roles, members);
+  const conflicts = detectCommitteeConflicts(roles, members, availableContacts);
 
   return {
     opportunity: {
@@ -271,6 +333,56 @@ export async function getBuyingCommittee(workspaceId: string, opportunityId: str
     members,
     relationships,
     coverage,
+    conflicts,
+    suppressedCount,
+    availableContacts: availableContacts.map((c) => ({
+      id: c.id,
+      name: c.name,
+      title: c.title,
+      buyingRole: c.buyingRole,
+      email: c.email,
+      sourceNote: c.sourceNote,
+    })),
+  };
+}
+
+/**
+ * §04.1: Opens Buying Committee from an account ID by resolving its latest predictive opportunity.
+ */
+export async function getBuyingCommitteeByAccount(workspaceId: string, accountId: string) {
+  const db = getDb();
+  const [acc] = await db
+    .select()
+    .from(accounts)
+    .where(and(eq(accounts.id, accountId), eq(accounts.workspaceId, workspaceId), isNull(accounts.deletedAt)))
+    .limit(1);
+  if (!acc) throw notFound("Account not found");
+
+  const [opp] = await db
+    .select()
+    .from(predictiveOpportunities)
+    .where(and(eq(predictiveOpportunities.workspaceId, workspaceId), eq(predictiveOpportunities.accountId, accountId)))
+    .orderBy(desc(predictiveOpportunities.score), desc(predictiveOpportunities.updatedAt))
+    .limit(1);
+
+  if (opp) {
+    return getBuyingCommittee(workspaceId, opp.id);
+  }
+
+  const [rawContacts, suppRows] = await Promise.all([
+    db.select().from(contacts).where(eq(contacts.accountId, acc.id)),
+    db.select().from(suppressions).where(eq(suppressions.workspaceId, workspaceId)),
+  ]);
+  const { allowed: availableContacts, excludedCount: suppressedCount } = filterSuppressedContacts(rawContacts, suppRows);
+
+  return {
+    opportunity: null,
+    account: { id: acc.id, name: acc.name },
+    roles: [],
+    members: [],
+    relationships: [],
+    coverage: { confirmed: 0, totalRequired: 0, ratio: null, display: "-" },
+    conflicts: [] as Array<{ roleKey: string; message: string }>,
     suppressedCount,
     availableContacts: availableContacts.map((c) => ({
       id: c.id,
@@ -288,14 +400,23 @@ export async function suggestBuyingCommittee(workspaceId: string, opportunityId:
   await ensureDefaultRoles(opp.tenantId, workspaceId, opp.id, acc.id);
 
   const db = getDb();
-  const [existingMembers, rawContacts, hypotheses, suppRows] = await Promise.all([
+  const [existingMembers, rawContacts, hypotheses, suppRows, activityRows] = await Promise.all([
     db.select().from(committeeMembers).where(eq(committeeMembers.opportunityId, opp.id)),
     db.select().from(contacts).where(eq(contacts.accountId, acc.id)),
     db.select().from(roleHypotheses).where(eq(roleHypotheses.accountId, acc.id)),
     db.select().from(suppressions).where(eq(suppressions.workspaceId, workspaceId)),
+    db
+      .select({ note: activities.note, kind: activities.kind, createdAt: activities.createdAt })
+      .from(activities)
+      .where(and(eq(activities.workspaceId, workspaceId), eq(activities.accountId, acc.id)))
+      .orderBy(desc(activities.createdAt))
+      .limit(10),
   ]);
 
   const { allowed: validContacts } = filterSuppressedContacts(rawContacts, suppRows);
+  const activityNotesText = activityRows
+    .map((a) => a.note?.trim())
+    .filter((n): n is string => Boolean(n));
   const candidates: Array<{
     contactId: string | null;
     personName: string;
@@ -304,15 +425,20 @@ export async function suggestBuyingCommittee(workspaceId: string, opportunityId:
     responsibilities: string | null;
     influenceRationale: string | null;
     evidenceIdsJson: string[];
-  }> = validContacts.map((c) => ({
-    contactId: c.id,
-    personName: c.name,
-    personTitle: c.title,
-    roleKey: mapContactToCommitteeRoleKey(c.buyingRole, c.title),
-    responsibilities: c.title ? `Current title: ${c.title}` : null,
-    influenceRationale: c.sourceNote || "Sourced contact on account",
-    evidenceIdsJson: c.evidenceId ? [c.evidenceId] : [],
-  }));
+  }> = validContacts.map((c) => {
+    const matchingNote = activityNotesText.find((n) => n.toLowerCase().includes(c.name.toLowerCase()));
+    return {
+      contactId: c.id,
+      personName: c.name,
+      personTitle: c.title,
+      roleKey: mapContactToCommitteeRoleKey(c.buyingRole, `${c.title ?? ""} ${matchingNote ?? ""}`),
+      responsibilities: c.title ? `Current title: ${c.title}` : null,
+      influenceRationale: matchingNote
+        ? `Permitted note: ${matchingNote}`
+        : c.sourceNote || "Sourced contact on account",
+      evidenceIdsJson: c.evidenceId ? [c.evidenceId] : [],
+    };
+  });
 
   for (const h of hypotheses) {
     if (h.contactId) continue;
@@ -371,6 +497,9 @@ export type UpdateCommitteePatch = {
     priorities?: string | null;
     influence?: CommitteeInfluenceLevel;
     influenceRationale?: string | null;
+    lastInteractionAt?: string | null;
+    sourceDate?: string | null;
+    evidenceIdsJson?: string[];
     nextAction?: string | null;
     verificationNote?: string | null;
   };
@@ -382,9 +511,21 @@ export type UpdateCommitteePatch = {
     priorities?: string | null;
     influence?: CommitteeInfluenceLevel;
     influenceRationale?: string | null;
+    lastInteractionAt?: string | null;
+    sourceDate?: string | null;
+    evidenceIdsJson?: string[];
     nextAction?: string | null;
     verificationNote?: string | null;
     employerChanged?: boolean;
+  };
+  replaceMember?: {
+    memberId: string;
+    contactId?: string | null;
+    personName: string;
+    personTitle?: string | null;
+    influence?: CommitteeInfluenceLevel;
+    influenceRationale?: string | null;
+    verificationNote?: string | null;
   };
   addRelationship?: {
     fromMemberId: string;
@@ -445,7 +586,8 @@ export async function updateBuyingCommittee(
 
   if (patch.addMember) {
     const m = patch.addMember;
-    const isConfirmed = m.status === "confirmed";
+    const finalStatus = m.status ?? "confirmed";
+    const isVerified = finalStatus === "confirmed" || finalStatus === "rejected" || finalStatus === "archived";
     await db.insert(committeeMembers).values({
       id: newId("cmb"),
       tenantId: opp.tenantId,
@@ -456,15 +598,18 @@ export async function updateBuyingCommittee(
       personName: m.personName.trim(),
       personTitle: m.personTitle?.trim() || null,
       roleKey: m.roleKey,
-      status: m.status ?? "confirmed",
+      status: finalStatus,
       responsibilities: m.responsibilities?.trim() || null,
       priorities: m.priorities?.trim() || null,
       influence: m.influence ?? "unknown",
       influenceRationale: m.influenceRationale?.trim() || null,
+      lastInteractionAt: m.lastInteractionAt ? new Date(m.lastInteractionAt) : null,
+      sourceDate: m.sourceDate ? new Date(m.sourceDate) : null,
+      evidenceIdsJson: m.evidenceIdsJson ?? [],
       nextAction: m.nextAction?.trim() || null,
       humanLocked: true,
-      verifiedBy: isConfirmed ? actorId : null,
-      verifiedAt: isConfirmed ? now : null,
+      verifiedBy: isVerified ? actorId : null,
+      verifiedAt: isVerified ? now : null,
       verificationNote: m.verificationNote?.trim() || null,
       createdAt: now,
       updatedAt: now,
@@ -474,6 +619,7 @@ export async function updateBuyingCommittee(
   if (patch.updateMember) {
     const u = patch.updateMember;
     const nextStatus = u.employerChanged ? "archived" : u.status;
+    const isVerified = nextStatus === "confirmed" || nextStatus === "rejected" || nextStatus === "archived";
     await db
       .update(committeeMembers)
       .set({
@@ -483,14 +629,62 @@ export async function updateBuyingCommittee(
         ...(u.priorities !== undefined ? { priorities: u.priorities } : {}),
         ...(u.influence !== undefined ? { influence: u.influence } : {}),
         ...(u.influenceRationale !== undefined ? { influenceRationale: u.influenceRationale } : {}),
+        ...(u.lastInteractionAt !== undefined
+          ? { lastInteractionAt: u.lastInteractionAt ? new Date(u.lastInteractionAt) : null }
+          : {}),
+        ...(u.sourceDate !== undefined ? { sourceDate: u.sourceDate ? new Date(u.sourceDate) : null } : {}),
+        ...(u.evidenceIdsJson !== undefined ? { evidenceIdsJson: u.evidenceIdsJson } : {}),
         ...(u.nextAction !== undefined ? { nextAction: u.nextAction } : {}),
         ...(u.verificationNote !== undefined ? { verificationNote: u.verificationNote } : {}),
         ...(u.employerChanged !== undefined ? { employerChanged: u.employerChanged } : {}),
         humanLocked: true,
-        ...(nextStatus === "confirmed" ? { verifiedBy: actorId, verifiedAt: now } : {}),
+        ...(isVerified ? { verifiedBy: actorId, verifiedAt: now } : {}),
         updatedAt: now,
       })
       .where(and(eq(committeeMembers.id, u.memberId), eq(committeeMembers.opportunityId, opp.id)));
+  }
+
+  if (patch.replaceMember) {
+    const rep = patch.replaceMember;
+    const [oldMember] = await db
+      .select()
+      .from(committeeMembers)
+      .where(and(eq(committeeMembers.id, rep.memberId), eq(committeeMembers.opportunityId, opp.id)))
+      .limit(1);
+    if (!oldMember) throw notFound("Committee member to replace not found");
+
+    await db
+      .update(committeeMembers)
+      .set({
+        status: "rejected",
+        humanLocked: true,
+        verifiedBy: actorId,
+        verifiedAt: now,
+        verificationNote: rep.verificationNote?.trim() || `Replaced by ${rep.personName.trim()}`,
+        updatedAt: now,
+      })
+      .where(eq(committeeMembers.id, oldMember.id));
+
+    await db.insert(committeeMembers).values({
+      id: newId("cmb"),
+      tenantId: opp.tenantId,
+      workspaceId,
+      opportunityId: opp.id,
+      accountId: acc.id,
+      contactId: rep.contactId ?? null,
+      personName: rep.personName.trim(),
+      personTitle: rep.personTitle?.trim() || null,
+      roleKey: oldMember.roleKey,
+      status: "confirmed",
+      influence: rep.influence ?? "unknown",
+      influenceRationale: rep.influenceRationale?.trim() || null,
+      humanLocked: true,
+      verifiedBy: actorId,
+      verifiedAt: now,
+      verificationNote: rep.verificationNote?.trim() || `Replaced ${oldMember.personName}`,
+      createdAt: now,
+      updatedAt: now,
+    });
   }
 
   if (patch.addRelationship) {
@@ -501,7 +695,7 @@ export async function updateBuyingCommittee(
       .where(eq(committeeRelationships.opportunityId, opp.id));
 
     if (wouldCreateReportingCycle(existingEdges, rel)) {
-      throw validationError("Circular reporting relationship is not allowed.");
+      throw unprocessable("Circular reporting relationship is not allowed.");
     }
 
     await db.insert(committeeRelationships).values({

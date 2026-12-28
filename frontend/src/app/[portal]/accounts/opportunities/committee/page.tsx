@@ -3,12 +3,14 @@
 import { useCallback, useEffect, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import {
+  AlertTriangle,
   ArrowLeft,
   ArrowRight,
   Check,
   CheckCircle2,
   GitBranch,
   Plus,
+  RefreshCw,
   Sparkles,
   Trash2,
   UserCheck,
@@ -27,6 +29,7 @@ import {
   createCommitteeGapQuestion,
   createCommitteeGapTask,
   getBuyingCommittee,
+  getBuyingCommitteeByAccount,
   suggestBuyingCommittee,
   updateBuyingCommittee,
   type BuyingCommitteeResponse,
@@ -75,6 +78,7 @@ function renderTextWithLinks(text: string) {
 export default function BuyingCommitteePage() {
   const searchParams = useSearchParams();
   const opportunityId = searchParams.get("opportunityId") ?? "";
+  const accountId = searchParams.get("accountId") ?? "";
   const { workspaceId, loading: wsLoading } = useWorkspace();
 
   const [data, setData] = useState<BuyingCommitteeResponse | null>(null);
@@ -91,18 +95,28 @@ export default function BuyingCommitteePage() {
   const [personTitle, setPersonTitle] = useState("");
   const [memberRoleKey, setMemberRoleKey] = useState("economic_buyer");
   const [memberInfluence, setMemberInfluence] = useState<CommitteeInfluenceLevel>("unknown");
+  const [memberResponsibilities, setMemberResponsibilities] = useState("");
+  const [memberPriorities, setMemberPriorities] = useState("");
+  const [memberInfluenceRationale, setMemberInfluenceRationale] = useState("");
+  const [memberNextAction, setMemberNextAction] = useState("");
+  const [memberVerificationNote, setMemberVerificationNote] = useState("");
 
   const [fromId, setFromId] = useState("");
   const [toId, setToId] = useState("");
   const [relKind, setRelKind] = useState<CommitteeRelationshipKind>("reports_to");
   const [relConfidence, setRelConfidence] = useState<CommitteeRelationshipConfidence>("hypothesis");
+  const [relNote, setRelNote] = useState("");
   const [relView, setRelView] = useState<"map" | "list">("map");
 
+  const effectiveOppId = data?.opportunity?.id ?? opportunityId;
+
   const load = useCallback(async () => {
-    if (!workspaceId || !opportunityId) return;
+    if (!workspaceId || (!opportunityId && !accountId)) return;
     setLoading(true);
     try {
-      const res = await getBuyingCommittee(workspaceId, opportunityId);
+      const res = opportunityId
+        ? await getBuyingCommittee(workspaceId, opportunityId)
+        : await getBuyingCommitteeByAccount(workspaceId, accountId);
       setData(res);
       setError(null);
     } catch (e) {
@@ -110,7 +124,7 @@ export default function BuyingCommitteePage() {
     } finally {
       setLoading(false);
     }
-  }, [workspaceId, opportunityId]);
+  }, [workspaceId, opportunityId, accountId]);
 
   useEffect(() => {
     void load();
@@ -123,13 +137,13 @@ export default function BuyingCommitteePage() {
   }, [notice]);
 
   async function handleSuggest() {
-    if (!workspaceId || !opportunityId) return;
+    if (!workspaceId || !effectiveOppId) return;
     setBusy(true);
     setError(null);
     try {
-      const res = await suggestBuyingCommittee(workspaceId, opportunityId);
+      const res = await suggestBuyingCommittee(workspaceId, effectiveOppId);
       setData(res);
-      setNotice("Suggested roles from account contacts & hypotheses (human decisions preserved).");
+      setNotice("Suggested roles from account contacts, notes & hypotheses (human decisions preserved).");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not suggest roles");
     } finally {
@@ -138,11 +152,11 @@ export default function BuyingCommitteePage() {
   }
 
   async function handlePatch(patch: Record<string, unknown>, successMsg: string) {
-    if (!workspaceId || !opportunityId) return;
+    if (!workspaceId || !effectiveOppId) return;
     setBusy(true);
     setError(null);
     try {
-      const res = await updateBuyingCommittee(workspaceId, opportunityId, patch);
+      const res = await updateBuyingCommittee(workspaceId, effectiveOppId, patch);
       setData(res);
       setNotice(successMsg);
     } catch (e) {
@@ -174,6 +188,11 @@ export default function BuyingCommitteePage() {
           roleKey: memberRoleKey,
           status: "confirmed",
           influence: memberInfluence,
+          responsibilities: memberResponsibilities.trim() || null,
+          priorities: memberPriorities.trim() || null,
+          influenceRationale: memberInfluenceRationale.trim() || null,
+          nextAction: memberNextAction.trim() || null,
+          verificationNote: memberVerificationNote.trim() || null,
         },
       },
       `Added ${finalName} to committee.`,
@@ -181,11 +200,16 @@ export default function BuyingCommitteePage() {
     setSelectedContactId("");
     setPersonName("");
     setPersonTitle("");
+    setMemberResponsibilities("");
+    setMemberPriorities("");
+    setMemberInfluenceRationale("");
+    setMemberNextAction("");
+    setMemberVerificationNote("");
   }
 
   async function handleAddRelationship(e: React.FormEvent) {
     e.preventDefault();
-    if (!workspaceId || !opportunityId) return;
+    if (!workspaceId || !effectiveOppId) return;
     if (!fromId || !toId) {
       setRelError("Select both stakeholders before adding a link.");
       return;
@@ -194,15 +218,17 @@ export default function BuyingCommitteePage() {
     setRelError(null);
     setError(null);
     try {
-      const res = await updateBuyingCommittee(workspaceId, opportunityId, {
+      const res = await updateBuyingCommittee(workspaceId, effectiveOppId, {
         addRelationship: {
           fromMemberId: fromId,
           toMemberId: toId,
           kind: relKind,
           confidence: relConfidence,
+          note: relNote.trim() || null,
         },
       });
       setData(res);
+      setRelNote("");
       setNotice("Added relationship.");
     } catch (err) {
       setRelError(err instanceof Error ? err.message : "Could not add relationship");
@@ -212,11 +238,11 @@ export default function BuyingCommitteePage() {
   }
 
   async function handleGapTask(roleKey: string) {
-    if (!workspaceId || !opportunityId) return;
+    if (!workspaceId || !effectiveOppId) return;
     setBusy(true);
     setError(null);
     try {
-      const res = await createCommitteeGapTask(workspaceId, opportunityId, roleKey);
+      const res = await createCommitteeGapTask(workspaceId, effectiveOppId, roleKey);
       setNotice(`Created research task (${res.taskId}) in Outreach → Tasks.`);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not create research task");
@@ -226,11 +252,11 @@ export default function BuyingCommitteePage() {
   }
 
   async function handleGapQuestion(roleKey: string) {
-    if (!workspaceId || !opportunityId) return;
+    if (!workspaceId || !effectiveOppId) return;
     setBusy(true);
     setError(null);
     try {
-      const res = await createCommitteeGapQuestion(workspaceId, opportunityId, roleKey);
+      const res = await createCommitteeGapQuestion(workspaceId, effectiveOppId, roleKey);
       setNotice(
         res.added
           ? `Added discovery question to 30-day plan: "${res.question}"`
@@ -243,8 +269,8 @@ export default function BuyingCommitteePage() {
     }
   }
 
-  if (!opportunityId) {
-    return <ErrorState message="Missing opportunityId in URL." />;
+  if (!opportunityId && !accountId) {
+    return <ErrorState message="Missing opportunityId or accountId in URL." />;
   }
 
   return (
@@ -252,7 +278,13 @@ export default function BuyingCommitteePage() {
       {() => (
         <div className="space-y-6">
           <PageHeader
-            title={data ? `Buying Committee — ${data.opportunity.accountName}` : "Buying Committee Intelligence"}
+            title={
+              data?.opportunity
+                ? `Buying Committee — ${data.opportunity.accountName}`
+                : data?.account
+                  ? `Buying Committee — ${data.account.name}`
+                  : "Buying Committee Intelligence"
+            }
             description="Map decision roles, verify stakeholders, track reporting/influence links, and resolve role gaps."
             actions={
               <div className="flex flex-wrap items-center gap-2">
@@ -261,7 +293,7 @@ export default function BuyingCommitteePage() {
                     <ArrowLeft size={14} /> Opportunities
                   </Button>
                 </Link>
-                <Button variant="primary" disabled={busy || loading} onClick={() => void handleSuggest()}>
+                <Button variant="primary" disabled={busy || loading || !effectiveOppId} onClick={() => void handleSuggest()}>
                   <Sparkles size={14} /> Suggest from Contacts
                 </Button>
               </div>
@@ -284,8 +316,34 @@ export default function BuyingCommitteePage() {
 
           {wsLoading || loading ? (
             <LoadingState label="Loading buying committee..." />
-          ) : !data ? null : (
+          ) : !data ? null : !data.opportunity ? (
+            <Card className="space-y-3 p-6 text-center">
+              <p className="text-sm font-semibold text-[var(--foreground)]">
+                No predictive opportunity detected for {data.account?.name ?? "this account"} yet
+              </p>
+              <p className="text-xs text-[var(--muted)]">
+                Buying committees are stored per project/opportunity. Run opportunity detection first to map roles and relationships.
+              </p>
+              <div className="flex justify-center gap-2 pt-1">
+                <Link href="/accounts/opportunities">
+                  <Button variant="primary">Go to Opportunities</Button>
+                </Link>
+              </div>
+            </Card>
+          ) : (
             <>
+              {data.conflicts && data.conflicts.length > 0 && (
+                <Card className="border-amber-300 bg-amber-50 p-4 text-xs text-amber-950">
+                  <div className="flex items-center gap-1.5 font-semibold">
+                    <AlertTriangle size={14} /> Conflicting Stakeholder Evidence ({data.conflicts.length})
+                  </div>
+                  <ul className="mt-1 list-disc pl-5">
+                    {data.conflicts.map((c, idx) => (
+                      <li key={idx}>{c.message}</li>
+                    ))}
+                  </ul>
+                </Card>
+              )}
               {/* Coverage Banner */}
               <Card className="flex flex-wrap items-center justify-between gap-4 p-5">
                 <div>
@@ -359,6 +417,28 @@ export default function BuyingCommitteePage() {
                           )}
                           <button
                             type="button"
+                            onClick={() => {
+                              const nextReason = window.prompt(
+                                `Gap reason for ${r.roleLabel}:`,
+                                r.gapReason ?? "",
+                              );
+                              if (nextReason === null) return;
+                              void handlePatch(
+                                {
+                                  updateRole: {
+                                    roleId: r.id,
+                                    gapReason: nextReason.trim() || null,
+                                  },
+                                },
+                                `Updated gap reason for ${r.roleLabel}.`,
+                              );
+                            }}
+                            className="text-[11px] font-medium text-[var(--brand-active)] hover:underline"
+                          >
+                            Edit gap reason
+                          </button>
+                          <button
+                            type="button"
                             onClick={() =>
                               void handlePatch(
                                 {
@@ -385,51 +465,91 @@ export default function BuyingCommitteePage() {
               <Card className="space-y-4 p-5">
                 <h3 className="text-sm font-semibold text-[var(--foreground)]">2. Stakeholders &amp; Verification</h3>
 
-                <form onSubmit={handleAddMember} className="grid gap-2 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-3 md:grid-cols-5">
-                  <select
-                    value={selectedContactId}
-                    onChange={(e) => setSelectedContactId(e.target.value)}
-                    className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
-                  >
-                    <option value="">Pick sourced contact (or type below)…</option>
-                    {data.availableContacts.map((c) => (
-                      <option key={c.id} value={c.id}>
-                        {c.name} {c.title ? `(${c.title})` : ""}
-                      </option>
-                    ))}
-                  </select>
-                  <input
-                    type="text"
-                    value={personName}
-                    onChange={(e) => setPersonName(e.target.value)}
-                    placeholder="Person name (if manual)"
-                    disabled={Boolean(selectedContactId)}
-                    className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs disabled:opacity-50"
-                  />
-                  <select
-                    value={memberRoleKey}
-                    onChange={(e) => setMemberRoleKey(e.target.value)}
-                    className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
-                  >
-                    {data.roles.map((r) => (
-                      <option key={r.roleKey} value={r.roleKey}>
-                        {r.roleLabel}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={memberInfluence}
-                    onChange={(e) => setMemberInfluence(e.target.value as CommitteeInfluenceLevel)}
-                    className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
-                  >
-                    <option value="unknown">Influence: Unknown</option>
-                    <option value="high">Influence: High</option>
-                    <option value="medium">Influence: Medium</option>
-                    <option value="low">Influence: Low</option>
-                  </select>
-                  <Button type="submit" variant="primary" className="px-3 py-1 text-xs" disabled={busy}>
-                    <UserCheck size={13} /> Add Member
-                  </Button>
+                <form onSubmit={handleAddMember} className="space-y-2 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-3">
+                  <div className="grid gap-2 md:grid-cols-5">
+                    <select
+                      value={selectedContactId}
+                      onChange={(e) => setSelectedContactId(e.target.value)}
+                      className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                    >
+                      <option value="">Pick sourced contact (or type below)…</option>
+                      {data.availableContacts.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name} {c.title ? `(${c.title})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      value={personName}
+                      onChange={(e) => setPersonName(e.target.value)}
+                      placeholder="Person name (if manual)"
+                      disabled={Boolean(selectedContactId)}
+                      className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs disabled:opacity-50"
+                    />
+                    <select
+                      value={memberRoleKey}
+                      onChange={(e) => setMemberRoleKey(e.target.value)}
+                      className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                    >
+                      {data.roles.map((r) => (
+                        <option key={r.roleKey} value={r.roleKey}>
+                          {r.roleLabel}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={memberInfluence}
+                      onChange={(e) => setMemberInfluence(e.target.value as CommitteeInfluenceLevel)}
+                      className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                    >
+                      <option value="unknown">Influence: Unknown</option>
+                      <option value="high">Influence: High</option>
+                      <option value="medium">Influence: Medium</option>
+                      <option value="low">Influence: Low</option>
+                    </select>
+                    <Button type="submit" variant="primary" className="px-3 py-1 text-xs" disabled={busy}>
+                      <UserCheck size={13} /> Add Member
+                    </Button>
+                  </div>
+                  <div className="grid gap-2 md:grid-cols-5">
+                    <input
+                      type="text"
+                      value={personTitle}
+                      onChange={(e) => setPersonTitle(e.target.value)}
+                      placeholder="Job title (optional)"
+                      disabled={Boolean(selectedContactId)}
+                      className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs disabled:opacity-50"
+                    />
+                    <input
+                      type="text"
+                      value={memberResponsibilities}
+                      onChange={(e) => setMemberResponsibilities(e.target.value)}
+                      placeholder="Responsibilities (optional)"
+                      className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={memberPriorities}
+                      onChange={(e) => setMemberPriorities(e.target.value)}
+                      placeholder="Likely priorities (optional)"
+                      className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={memberInfluenceRationale}
+                      onChange={(e) => setMemberInfluenceRationale(e.target.value)}
+                      placeholder="Influence rationale / source"
+                      className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={memberNextAction}
+                      onChange={(e) => setMemberNextAction(e.target.value)}
+                      placeholder="Next action (optional)"
+                      className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                    />
+                  </div>
                 </form>
 
                 {data.members.length === 0 ? (
@@ -455,11 +575,31 @@ export default function BuyingCommitteePage() {
                             </div>
                             {m.personTitle && <p className="text-xs text-[var(--muted)]">{m.personTitle}</p>}
                             {m.responsibilities && (
-                              <p className="text-xs text-[var(--muted)]">{m.responsibilities}</p>
+                              <p className="text-xs text-[var(--muted)]">
+                                <strong>Responsibilities:</strong> {m.responsibilities}
+                              </p>
+                            )}
+                            {m.priorities && (
+                              <p className="text-xs text-[var(--muted)]">
+                                <strong>Priorities:</strong> {m.priorities}
+                              </p>
                             )}
                             {m.influenceRationale && (
                               <p className="text-xs text-[var(--muted)]">
                                 <strong>Rationale:</strong> {renderTextWithLinks(m.influenceRationale)}
+                              </p>
+                            )}
+                            {m.nextAction && (
+                              <p className="text-xs text-[var(--muted)]">
+                                <strong>Next action:</strong> {m.nextAction}
+                              </p>
+                            )}
+                            {(m.lastInteractionAt || m.sourceDate || m.verificationNote || m.verifiedAt) && (
+                              <p className="text-[11px] text-[var(--muted)]">
+                                {m.lastInteractionAt ? `Last interaction: ${m.lastInteractionAt.slice(0, 10)} · ` : ""}
+                                {m.sourceDate ? `Source date: ${m.sourceDate.slice(0, 10)} · ` : ""}
+                                {m.verifiedAt ? `Verified: ${m.verifiedAt.slice(0, 10)}` : ""}
+                                {m.verificationNote ? ` — Note: ${m.verificationNote}` : ""}
                               </p>
                             )}
                           </div>
@@ -470,12 +610,23 @@ export default function BuyingCommitteePage() {
                                 variant="primary"
                                 className="px-2.5 py-1 text-xs"
                                 disabled={busy}
-                                onClick={() =>
+                                onClick={() => {
+                                  const note = window.prompt(
+                                    `Optional supporting note for confirming ${m.personName}:`,
+                                    m.verificationNote ?? "",
+                                  );
+                                  if (note === null) return;
                                   void handlePatch(
-                                    { updateMember: { memberId: m.id, status: "confirmed" } },
+                                    {
+                                      updateMember: {
+                                        memberId: m.id,
+                                        status: "confirmed",
+                                        verificationNote: note.trim() || null,
+                                      },
+                                    },
                                     `Confirmed ${m.personName}.`,
-                                  )
-                                }
+                                  );
+                                }}
                               >
                                 <Check size={12} /> Confirm
                               </Button>
@@ -485,14 +636,49 @@ export default function BuyingCommitteePage() {
                                 variant="secondary"
                                 className="px-2.5 py-1 text-xs"
                                 disabled={busy}
-                                onClick={() =>
+                                onClick={() => {
+                                  const note = window.prompt(
+                                    `Supporting note for rejecting ${m.personName}:`,
+                                    m.verificationNote ?? "",
+                                  );
+                                  if (note === null) return;
                                   void handlePatch(
-                                    { updateMember: { memberId: m.id, status: "rejected" } },
+                                    {
+                                      updateMember: {
+                                        memberId: m.id,
+                                        status: "rejected",
+                                        verificationNote: note.trim() || null,
+                                      },
+                                    },
                                     `Rejected ${m.personName}.`,
-                                  )
-                                }
+                                  );
+                                }}
                               >
                                 <X size={12} /> Reject
+                              </Button>
+                            )}
+                            {m.status !== "archived" && (
+                              <Button
+                                variant="secondary"
+                                className="px-2.5 py-1 text-xs"
+                                disabled={busy}
+                                onClick={() => {
+                                  const newName = window.prompt(`Replace ${m.personName} with (full name):`);
+                                  if (!newName || !newName.trim()) return;
+                                  const note = window.prompt("Supporting note for replacement (optional):") ?? "";
+                                  void handlePatch(
+                                    {
+                                      replaceMember: {
+                                        memberId: m.id,
+                                        personName: newName.trim(),
+                                        verificationNote: note.trim() || null,
+                                      },
+                                    },
+                                    `Replaced ${m.personName} with ${newName.trim()}.`,
+                                  );
+                                }}
+                              >
+                                <RefreshCw size={12} /> Replace
                               </Button>
                             )}
                             {m.status !== "archived" && (
@@ -573,7 +759,7 @@ export default function BuyingCommitteePage() {
                 {data.members.length >= 2 && (
                   <form
                     onSubmit={handleAddRelationship}
-                    className="grid gap-2 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-3 md:grid-cols-5"
+                    className="grid gap-2 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-3 md:grid-cols-6"
                   >
                     <select
                       value={fromId}
@@ -616,6 +802,13 @@ export default function BuyingCommitteePage() {
                       <option value="hypothesis">Hypothesis (dashed)</option>
                       <option value="confirmed">Confirmed (solid)</option>
                     </select>
+                    <input
+                      type="text"
+                      value={relNote}
+                      onChange={(e) => setRelNote(e.target.value)}
+                      placeholder="Evidence / note (optional)"
+                      className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                    />
                     <Button type="submit" variant="secondary" className="px-3 py-1 text-xs" disabled={busy}>
                       Add Link
                     </Button>
@@ -806,6 +999,9 @@ export default function BuyingCommitteePage() {
                                 </span>
                                 <ArrowRight size={11} className="text-[var(--muted)]" />
                                 <span className="font-medium text-[var(--foreground)]">{to}</span>
+                                {rel.note ? (
+                                  <span className="text-[11px] text-[var(--muted)]">— {rel.note}</span>
+                                ) : null}
                                 <button
                                   type="button"
                                   disabled={busy}
@@ -845,6 +1041,9 @@ export default function BuyingCommitteePage() {
                             </Badge>
                             <ArrowRight size={12} className="text-[var(--muted)]" />
                             <span className="font-semibold text-[var(--foreground)]">{to}</span>
+                            {rel.note ? (
+                              <span className="text-[11px] text-[var(--muted)]">— {rel.note}</span>
+                            ) : null}
                           </div>
                           <button
                             type="button"

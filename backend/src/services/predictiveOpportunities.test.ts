@@ -136,4 +136,42 @@ describe("scorePredictiveOpportunity (Feature 02 acceptance)", () => {
     });
     expect(res.eligible).toBe(false);
   });
+
+  it("enforces configured supportingEventTypes and requires a fresh qualifying pair after dismissal", () => {
+    const wrongSupport = scorePredictiveOpportunity({
+      account: { industry: "Manufacturing", sizeBand: "201-1000" },
+      playbook: PLAYBOOK,
+      now: FIXED_NOW,
+      candidates: [
+        makeCandidate({ evidenceId: "ev-1", originKey: "o1", eventType: "new_facility", eventDate: daysAgo(5) }),
+        makeCandidate({ evidenceId: "ev-2", originKey: "o2", eventType: "unrelated_event", eventDate: daysAgo(5) }),
+      ],
+    });
+    expect(wrongSupport.eligible).toBe(false);
+
+    const dismissedAt = daysAgo(10);
+    const oldOnly = scorePredictiveOpportunity({
+      account: { industry: "Manufacturing", sizeBand: "201-1000" },
+      playbook: PLAYBOOK,
+      now: FIXED_NOW,
+      dismissedAt,
+      candidates: [
+        makeCandidate({ evidenceId: "ev-1", originKey: "o1", eventType: "new_facility", eventDate: daysAgo(15) }),
+        makeCandidate({ evidenceId: "ev-2", originKey: "o2", eventType: "network_recruitment", eventDate: daysAgo(5) }),
+      ],
+    });
+    expect(oldOnly.eligible).toBe(false);
+
+    const freshPair = scorePredictiveOpportunity({
+      account: { industry: "Manufacturing", sizeBand: "201-1000" },
+      playbook: PLAYBOOK,
+      now: FIXED_NOW,
+      dismissedAt,
+      candidates: [
+        makeCandidate({ evidenceId: "ev-1", originKey: "o1", eventType: "new_facility", eventDate: daysAgo(3) }),
+        makeCandidate({ evidenceId: "ev-2", originKey: "o2", eventType: "network_recruitment", eventDate: daysAgo(2) }),
+      ],
+    });
+    expect(freshPair.eligible).toBe(true);
+  });
 });

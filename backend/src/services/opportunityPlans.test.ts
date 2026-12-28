@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   buildDeterministicPlanSections,
   computePlanStaleness,
+  computeStaleSections,
   validatePlanClaimEvidenceIds,
 } from "./opportunityPlans.js";
 
@@ -79,5 +80,27 @@ describe("Feature 03 — AI Sales Strategist", () => {
 
     expect(reasons.some((r) => r.includes("ev_1"))).toBe(true);
     expect(reasons.some((r) => r.includes("new active evidence"))).toBe(true);
+  });
+
+  it("identifies specific stale sections when a cited source is withdrawn", () => {
+    const sections = buildDeterministicPlanSections({
+      accountName: "Acme Manufacturing",
+      rationale: "Expansion",
+      contraryEvidence: [],
+      buyingWindow: null,
+      evidenceRows: [{ id: "ev_1", excerpt: "New plant", title: "Plant", eventType: "new_facility" }],
+      contactsRows: [],
+      roleHypothesesRows: [],
+      offer: { offering: "SD-WAN", offerItems: [], buyerRoles: [] },
+      ownerId: "usr_1",
+    });
+    const staleSections = computeStaleSections({
+      sections,
+      activeEvidenceIds: new Set(["ev_other"]),
+      staleReasons: ["Cited source(s) withdrawn or stale: ev_1"],
+    });
+    expect(staleSections).toContain("whyNow");
+    expect(staleSections).toContain("whoToApproach");
+    expect(staleSections).not.toContain("whatToOffer");
   });
 });
