@@ -6,6 +6,7 @@ import {
   Check,
   Compass,
   Globe2,
+  Info,
   Plus,
   Radio,
   Search,
@@ -423,6 +424,20 @@ export default function MarketIntelligenceMapPage() {
             {notice}
           </div>
         ) : null}
+
+        <div className="rounded-[12px] border border-[var(--line)] bg-[var(--soft)] px-4 py-3 text-xs text-[var(--muted)]">
+          <div className="flex items-start gap-2.5">
+            <Info size={16} className="mt-0.5 shrink-0 text-[var(--brand-active)]" aria-hidden />
+            <div className="space-y-1">
+              <p className="font-semibold text-[var(--foreground)]">How AI Market Intelligence Map is used</p>
+              <p>
+                Map any specific product, service, or campaign independently of your main onboarding setup. Create a map
+                to see regional account coverage, filter by country, industry, or company size, and send high-fit
+                prospects straight to <strong>Monitors</strong> or <strong>Research</strong>.
+              </p>
+            </div>
+          </div>
+        </div>
 
         {!marketView ? (
           <Card>
@@ -900,6 +915,10 @@ export default function MarketIntelligenceMapPage() {
           size="lg"
         >
           <div className="space-y-4">
+            <p className="rounded-lg border border-[var(--line)] bg-[var(--soft)] px-3 py-2 text-xs text-[var(--muted)]">
+              Enter any product, offer, or website you want to map—this stays separate from your main onboarding profile so
+              you can explore specific products, campaigns, or regions.
+            </p>
             {modalError ? <ErrorState message={modalError} /> : null}
             <form onSubmit={handlePreviewMarket} className="space-y-3">
               <div className="grid gap-3 md:grid-cols-2">

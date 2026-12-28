@@ -34,6 +34,7 @@ import { filterUnsuppressedAccounts, isSuppressed } from "../../services/suppres
 import { listPendingMergeCandidates, resolveMergeCandidate } from "../../services/merges.js";
 import { evidenceFreshness } from "../../services/evidence.js";
 import { getQualificationFacts } from "../../services/qualification.js";
+import { buildSignalOpportunity } from "../../services/signals/signalOpportunity.js";
 import { writeAudit } from "../../services/audit.js";
 import { kickAccountLogos, needsLogoCheck, visibleLogo } from "../../services/accountLogos.js";
 
@@ -367,7 +368,11 @@ export async function accountRoutes(app: FastifyInstance) {
       const [[account], [offer], ev, sigs, [qual], decisions] = await Promise.all([
         db.select().from(accounts).where(eq(accounts.id, accountId)).limit(1),
         db
-          .select({ eventWindowDays: offers.eventWindowDays })
+          .select({
+            eventWindowDays: offers.eventWindowDays,
+            offering: offers.offering,
+            offerItemsJson: offers.offerItemsJson,
+          })
           .from(offers)
           .where(eq(offers.workspaceId, m.workspaceId))
           .limit(1),
@@ -410,19 +415,36 @@ export async function accountRoutes(app: FastifyInstance) {
           : Promise.resolve(null),
       ]);
 
+      const signalByEvidence = new Map(sigs.filter((s) => s.evidenceId).map((s) => [s.evidenceId!, s]));
       return {
         account,
         owner,
         eventWindowDays: windowDays,
-        evidence: ev.map((e) => ({
-          ...e.evidence,
-          sourceUrl: e.source.canonicalUrl,
-          sourceTitle: e.source.title,
-          publisher: e.source.publisher,
-          sourceCountry: e.source.country,
-          freshness: evidenceFreshness(e.evidence, windowDays),
-          contradiction: sigs.some((s) => s.evidenceId === e.evidence.id && s.unknownNote === "contradiction"),
-        })),
+        evidence: ev.map((e) => {
+          const sig = signalByEvidence.get(e.evidence.id);
+          return {
+            ...e.evidence,
+            sourceUrl: e.source.canonicalUrl,
+            sourceTitle: e.source.title,
+            publisher: e.source.publisher,
+            sourceCountry: e.source.country,
+            freshness: evidenceFreshness(e.evidence, windowDays),
+            contradiction: sigs.some((s) => s.evidenceId === e.evidence.id && s.unknownNote === "contradiction"),
+            opportunity: buildSignalOpportunity({
+              companyName: account?.name ?? "this company",
+              signal: sig,
+              evidence: {
+                sourceTitle: e.source.title,
+                excerpt: e.evidence.excerpt,
+                publisher: e.source.publisher,
+                sourceUrl: e.source.canonicalUrl,
+                eventType: e.evidence.eventType,
+              },
+              offerItemsJson: offer?.offerItemsJson,
+              offering: offer?.offering,
+            }),
+          };
+        }),
         signals: sigs,
         qualification: qual ?? null,
         facts,

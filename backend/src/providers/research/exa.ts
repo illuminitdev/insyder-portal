@@ -668,6 +668,13 @@ export class ExaResearchProvider implements ResearchProvider {
       const allowed = new Set(filters.countries);
       items = items.filter((i) => !i.country || allowed.has(i.country));
     }
+    if (mode === "discovery" && filters.excludeDomains?.length) {
+      const excluded = new Set(filters.excludeDomains.map((d) => normalizeDomain(d)).filter(Boolean));
+      items = items.filter((i) => {
+        const domain = companyDomain(i.subject?.companyWebsite);
+        return !domain || !excluded.has(domain);
+      });
+    }
     items = withScoringHints(items, filters);
 
     return {

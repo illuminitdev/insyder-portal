@@ -2,7 +2,7 @@ import type { FastifyInstance } from "fastify";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "../../db/client.js";
-import { accounts, evidence, offers, playbookVersions, providerUsage, researchRuns } from "../../db/schema/index.js";
+import { accounts, evidence, offers, playbookVersions, providerUsage, researchRuns, tasks } from "../../db/schema/index.js";
 import { authenticateRequired } from "../../middleware/authenticate.js";
 import {
   assertAccountReadable,
@@ -572,6 +572,22 @@ export async function researchRunRoutes(app: FastifyInstance) {
         .limit(1);
       if (!run) throw notFound("Research run not found");
       const result = run.resultJson ? (JSON.parse(run.resultJson) as Record<string, unknown>) : null;
+      let annotatedResult = result && result.stage === "done" ? result : null;
+      if (annotatedResult && Array.isArray(annotatedResult.rows) && annotatedResult.rows.length > 0) {
+        const rows = annotatedResult.rows as Array<DiscoveryRow & { assigned?: boolean }>;
+        const accountIds = [...new Set(rows.map((r) => r.accountId).filter(Boolean))];
+        if (accountIds.length > 0) {
+          const assignedTasks = await db
+            .select({ accountId: tasks.accountId })
+            .from(tasks)
+            .where(and(eq(tasks.workspaceId, m.workspaceId), inArray(tasks.accountId, accountIds)));
+          const assignedSet = new Set(assignedTasks.map((t) => t.accountId));
+          annotatedResult = {
+            ...annotatedResult,
+            rows: rows.map((r) => (assignedSet.has(r.accountId) ? { ...r, assigned: true } : r)),
+          };
+        }
+      }
       return {
         researchRun: {
           id: run.id,
@@ -588,7 +604,7 @@ export async function researchRunRoutes(app: FastifyInstance) {
           filters: JSON.parse(run.filtersJson || "{}"),
           playbookVersionId: run.playbookVersionId,
           // Never echo raw provider items; only the summary
-          result: result && result.stage === "done" ? result : null,
+          result: annotatedResult,
           createdAt: run.createdAt,
           completedAt: run.completedAt,
         },

@@ -279,7 +279,7 @@ function FindAndAssign({ workspaceId }: { workspaceId: string }) {
   const moreFiltersSet = (signals.length ? 1 : 0) + (windowDays ? 1 : 0);
 
   const isExcluded = useMemo(() => makeExclusionMatcher(offer?.exclusions ?? []), [offer]);
-  const leads = useMemo(() => rows.filter((r) => !isExcluded(r)), [rows, isExcluded]);
+  const leads = useMemo(() => rows.filter((r) => !r.assigned && !isExcluded(r)), [rows, isExcluded]);
   const chosen = leads.filter((r) => selected.includes(r.accountId));
   const researchers = people.filter((p) => p.role === "researcher");
   const others = people.filter((p) => p.role === "tenant_admin");
@@ -382,6 +382,7 @@ function FindAndAssign({ workspaceId }: { workspaceId: string }) {
     setBusy(true);
     setError(null);
     const ok: string[] = [];
+    const okIds = new Set<string>();
     const failed: Assigned["failed"] = [];
     const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone;
     for (const lead of chosen) {
@@ -398,9 +399,14 @@ function FindAndAssign({ workspaceId }: { workspaceId: string }) {
           idempotencyKey: `assign:${runId}:${lead.accountId}:${researcher.userId}`,
         });
         ok.push(lead.name);
+        okIds.add(lead.accountId);
       } catch (e) {
         failed.push({ name: lead.name, error: e instanceof Error ? e.message : "Could not create the task" });
       }
+    }
+    if (okIds.size > 0) {
+      setRows((prev) => prev.filter((r) => !okIds.has(r.accountId)));
+      setSelected((prev) => prev.filter((id) => !okIds.has(id)));
     }
     setAssigned({ researcherName: researcher.name, due, ok, failed });
     setBusy(false);
