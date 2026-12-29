@@ -100,8 +100,8 @@ export const BUILT_IN_PLAYBOOKS: Array<{ name: string; templateKey: string; rule
       countries: [],
       industries: [],
       eventWindowDays: null,
-      primaryEventType: "new_facility",
-      supportingEventTypes: ["network_recruitment", "expansion", "infra_hiring"],
+      primaryEventType: "infra_hiring",
+      supportingEventTypes: ["expansion", "network_recruitment"],
     },
   },
   {
@@ -115,8 +115,8 @@ export const BUILT_IN_PLAYBOOKS: Array<{ name: string; templateKey: string; rule
       countries: [],
       industries: [],
       eventWindowDays: null,
-      primaryEventType: "new_facility",
-      supportingEventTypes: ["network_recruitment", "expansion", "infra_hiring"],
+      primaryEventType: "refresh",
+      supportingEventTypes: ["procurement", "expansion"],
     },
   },
   {
@@ -130,8 +130,8 @@ export const BUILT_IN_PLAYBOOKS: Array<{ name: string; templateKey: string; rule
       countries: [],
       industries: [],
       eventWindowDays: null,
-      primaryEventType: "new_facility",
-      supportingEventTypes: ["network_recruitment", "expansion", "infra_hiring"],
+      primaryEventType: "cloud_migration",
+      supportingEventTypes: ["digital_transformation", "technology_adoption", "compute"],
     },
   },
   {
@@ -145,8 +145,8 @@ export const BUILT_IN_PLAYBOOKS: Array<{ name: string; templateKey: string; rule
       countries: [],
       industries: [],
       eventWindowDays: null,
-      primaryEventType: "new_facility",
-      supportingEventTypes: ["network_recruitment", "expansion", "infra_hiring"],
+      primaryEventType: "funding",
+      supportingEventTypes: ["m_and_a", "leadership_change", "expansion"],
     },
   },
 ];
@@ -190,10 +190,15 @@ export function rulesOf(row: Pick<Row, "templateKey" | "rulesJson">): PlaybookRu
     industries: Array.isArray(raw.industries) ? (raw.industries as string[]) : [],
     eventWindowDays: typeof raw.eventWindowDays === "number" ? raw.eventWindowDays : null,
     requiredPhrase: typeof raw.requiredPhrase === "string" ? raw.requiredPhrase : "",
-    primaryEventType: typeof raw.primaryEventType === "string" ? raw.primaryEventType : undefined,
-    supportingEventTypes: Array.isArray(raw.supportingEventTypes)
-      ? (raw.supportingEventTypes as string[]).filter((s) => typeof s === "string")
-      : undefined,
+    offerId: typeof raw.offerId === "string" ? raw.offerId : base?.offerId,
+    // Built-in playbooks are non-editable templates; prefer current built-in event types over stale DB rows.
+    primaryEventType:
+      base?.primaryEventType ?? (typeof raw.primaryEventType === "string" ? raw.primaryEventType : undefined),
+    supportingEventTypes:
+      base?.supportingEventTypes ??
+      (Array.isArray(raw.supportingEventTypes)
+        ? (raw.supportingEventTypes as string[]).filter((s) => typeof s === "string")
+        : undefined),
     archived: raw.archived === true,
   };
 }
