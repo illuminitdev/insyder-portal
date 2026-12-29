@@ -49,7 +49,7 @@ export default function OpportunityPlanPage() {
   const [estimate, setEstimate] = useState<OpportunityPlanEstimate | null>(null);
   const [members, setMembers] = useState<MembershipRow[]>([]);
   const [sections, setSections] = useState<OpportunityPlanSections | null>(null);
-  const [selectedActions, setSelectedActions] = useState<Set<string>>(new Set(["day_1", "day_7", "day_14", "day_30"]));
+  const [selectedActions, setSelectedActions] = useState<Set<string>>(() => new Set());
   const [instruction, setInstruction] = useState("");
   const [regenModalOpen, setRegenModalOpen] = useState(false);
   const [preserveEdits, setPreserveEdits] = useState(true);
@@ -72,7 +72,9 @@ export default function OpportunityPlanPage() {
       setEstimate(estRes);
       setMembers(memRes.memberships ?? []);
       if (planRes.currentRevision) {
-        setSections(planRes.currentRevision.sectionsJson);
+        const nextSections = planRes.currentRevision.sectionsJson;
+        setSections(nextSections);
+        setSelectedActions(new Set(nextSections.plan30Day.map((a) => a.actionKey)));
       }
       setError(null);
     } catch (e) {
@@ -104,7 +106,11 @@ export default function OpportunityPlanPage() {
         instruction: instruction.trim() || undefined,
       });
       setData(res);
-      if (res.currentRevision) setSections(res.currentRevision.sectionsJson);
+      if (res.currentRevision) {
+        const nextSections = res.currentRevision.sectionsJson;
+        setSections(nextSections);
+        setSelectedActions(new Set(nextSections.plan30Day.map((a) => a.actionKey)));
+      }
       setRegenModalOpen(false);
       setNotice("30-day sales plan generated.");
     } catch (e) {
@@ -122,7 +128,11 @@ export default function OpportunityPlanPage() {
     try {
       const res = await createManualOpportunityPlan(workspaceId, opportunityId);
       setData(res);
-      if (res.currentRevision) setSections(res.currentRevision.sectionsJson);
+      if (res.currentRevision) {
+        const nextSections = res.currentRevision.sectionsJson;
+        setSections(nextSections);
+        setSelectedActions(new Set(nextSections.plan30Day.map((a) => a.actionKey)));
+      }
       setGenFailed(false);
       setNotice("Opened manual plan editor (0 research units used).");
     } catch (e) {
@@ -139,7 +149,11 @@ export default function OpportunityPlanPage() {
     try {
       const res = await restoreOpportunityPlanRevision(workspaceId, data.plan.id, revisionId);
       setData(res);
-      if (res.currentRevision) setSections(res.currentRevision.sectionsJson);
+      if (res.currentRevision) {
+        const nextSections = res.currentRevision.sectionsJson;
+        setSections(nextSections);
+        setSelectedActions(new Set(nextSections.plan30Day.map((a) => a.actionKey)));
+      }
       setNotice("Restored selected revision.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not restore revision");
@@ -158,7 +172,11 @@ export default function OpportunityPlanPage() {
         sections,
       });
       setData(res);
-      if (res.currentRevision) setSections(res.currentRevision.sectionsJson);
+      if (res.currentRevision) {
+        const nextSections = res.currentRevision.sectionsJson;
+        setSections(nextSections);
+        setSelectedActions(new Set(nextSections.plan30Day.map((a) => a.actionKey)));
+      }
       setNotice("Saved plan edits.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not save edits");

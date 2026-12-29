@@ -3,6 +3,7 @@ import { api } from "./client";
 export type Task = {
   id: string;
   accountId: string;
+  accountName?: string | null;
   type: "research" | "review" | "call" | "email" | "follow_up";
   status: "open" | "in_progress" | "completed" | "cancelled";
   priority: "low" | "normal" | "high" | "urgent";

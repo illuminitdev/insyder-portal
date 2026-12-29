@@ -253,7 +253,7 @@ export function TaskQueue({
                       href={`/accounts/detail?id=${t.accountId}`}
                       className="mt-0.5 block truncate text-[16.5px] font-semibold text-[var(--foreground)] hover:text-[var(--brand-active)]"
                     >
-                      {accountNames.get(t.accountId) ?? "Account"}
+                      {t.accountName ?? accountNames.get(t.accountId) ?? "Account"}
                     </Link>
                     <p className="mt-1 text-sm leading-relaxed text-[var(--muted)]">{t.instruction ?? "No instruction"}</p>
                     <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-[12.5px] text-[var(--muted)]">
@@ -293,7 +293,7 @@ export function TaskQueue({
                   <div className="mx-5 mb-4 space-y-3 rounded-[10px] border border-[var(--line)] bg-[var(--chip-bg)] p-4 text-sm">
                     <div>
                       <p className="text-xs font-semibold uppercase tracking-wide text-[var(--muted)]">Account</p>
-                      <p className="font-medium text-[var(--foreground)]">{accountNames.get(t.accountId) ?? "Account"}</p>
+                      <p className="font-medium text-[var(--foreground)]">{t.accountName ?? accountNames.get(t.accountId) ?? "Account"}</p>
                       {account ? (
                         <div className="mt-1 flex flex-wrap items-center gap-1.5 text-xs text-[var(--muted)]">
                           <span>{[account.domain, account.country].filter(Boolean).join(" · ") || "Website unknown"}</span>

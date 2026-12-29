@@ -478,27 +478,22 @@ export default function CompetitorsPage() {
                 )}
               </Card>
 
-              {/* 2. Log Evidence or Discover with Exa */}
+              {/* 2A. Discover Supplier Signals (Exa) */}
               {data.competitors.length > 0 && data.accounts.length > 0 && (
                 <Card className="space-y-3 p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
                     <h3 className="text-sm font-semibold text-[var(--foreground)]">
-                      2. Record or Discover Supplier Evidence
+                      2. Discover Supplier Signals (Exa)
                     </h3>
-                    <Button
-                      variant="secondary"
-                      className="px-3 py-1.5 text-xs"
-                      disabled={busy || !evCompId || !evAccId}
-                      onClick={() => void handleDiscoverExa()}
-                    >
-                      <Sparkles size={13} /> Discover Signals (Exa)
-                    </Button>
+                    <p className="text-xs text-[var(--muted)]">
+                      Select a competitor and target account to search the web for incumbent usage signals.
+                    </p>
                   </div>
-
-                  <form onSubmit={handleCreateEvidence} className="grid gap-2 md:grid-cols-4">
+                  <div className="grid gap-2 md:grid-cols-3">
                     <select
                       value={evCompId}
                       onChange={(e) => setEvCompId(e.target.value)}
+                      aria-label="Competitor"
                       className="h-9 rounded-lg border border-[var(--line)] bg-white px-2 text-xs"
                     >
                       {data.competitors.map((c) => (
@@ -510,11 +505,61 @@ export default function CompetitorsPage() {
                     <select
                       value={evAccId}
                       onChange={(e) => setEvAccId(e.target.value)}
+                      aria-label="Target account"
                       className="h-9 rounded-lg border border-[var(--line)] bg-white px-2 text-xs"
                     >
                       {data.accounts.map((a) => (
                         <option key={a.id} value={a.id}>
-                          {a.name} {a.country ? `(${a.country})` : ""}
+                          Target Account: {a.name} {a.country ? `(${a.country})` : ""}
+                        </option>
+                      ))}
+                    </select>
+                    <Button
+                      variant="primary"
+                      className="h-9 px-3 text-xs"
+                      disabled={busy || !evCompId || !evAccId}
+                      onClick={() => void handleDiscoverExa()}
+                    >
+                      <Sparkles size={13} /> Discover Signals (Exa)
+                    </Button>
+                  </div>
+                </Card>
+              )}
+
+              {/* 2B. Record Manual Supplier Evidence */}
+              {data.competitors.length > 0 && data.accounts.length > 0 && (
+                <Card className="space-y-3 p-5">
+                  <div>
+                    <h3 className="text-sm font-semibold text-[var(--foreground)]">
+                      Record Manual Supplier Evidence
+                    </h3>
+                    <p className="text-xs text-[var(--muted)]">
+                      Optional: manually log a known contract, renewal date, or mention. Only Competitor and Target Account are required.
+                    </p>
+                  </div>
+
+                  <form onSubmit={handleCreateEvidence} className="grid gap-2 md:grid-cols-4">
+                    <select
+                      value={evCompId}
+                      onChange={(e) => setEvCompId(e.target.value)}
+                      aria-label="Competitor"
+                      className="h-9 rounded-lg border border-[var(--line)] bg-white px-2 text-xs"
+                    >
+                      {data.competitors.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          Competitor: {c.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={evAccId}
+                      onChange={(e) => setEvAccId(e.target.value)}
+                      aria-label="Target account"
+                      className="h-9 rounded-lg border border-[var(--line)] bg-white px-2 text-xs"
+                    >
+                      {data.accounts.map((a) => (
+                        <option key={a.id} value={a.id}>
+                          Target Account: {a.name} {a.country ? `(${a.country})` : ""}
                         </option>
                       ))}
                     </select>
