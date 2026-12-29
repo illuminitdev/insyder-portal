@@ -434,6 +434,7 @@ export async function settingsRoutes(app: FastifyInstance) {
         .limit(1);
       const current = parseGates(ws?.gates);
       const gates = {
+        ...current,
         requiredKnownFields: body.requiredKnownFields ?? current.requiredKnownFields ?? [],
         skipReview: body.skipReview ?? current.skipReview ?? false,
       };
@@ -449,6 +450,74 @@ export async function settingsRoutes(app: FastifyInstance) {
         metadata: { requiredKnownFields: gates.requiredKnownFields, skipReview: gates.skipReview },
       });
       return { gates };
+    },
+  );
+
+  app.get(
+    "/v1/workspaces/:workspaceId/settings/worker",
+    { preHandler: authenticateRequired },
+    async (req) => {
+      const { workspaceId } = req.params as { workspaceId: string };
+      await loadMembership(req, workspaceId);
+      const db = getDb();
+      const [ws] = await db
+        .select({ gates: workspaces.acceptanceGatesJson })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1);
+      let parsed: Record<string, unknown> = {};
+      try {
+        parsed = ws?.gates ? (JSON.parse(ws.gates) as Record<string, unknown>) : {};
+      } catch {
+        parsed = {};
+      }
+      return {
+        opportunityAutoRecompute: parsed.opportunityAutoRecompute !== false,
+        supplierAutoReminders: parsed.supplierAutoReminders !== false,
+      };
+    },
+  );
+
+  app.put(
+    "/v1/workspaces/:workspaceId/settings/worker",
+    { preHandler: authenticateRequired },
+    async (req) => {
+      const { workspaceId } = req.params as { workspaceId: string };
+      const m = await loadMembership(req, workspaceId);
+      requireCap(m, "discover");
+      const body = z
+        .object({
+          opportunityAutoRecompute: z.boolean().optional(),
+          supplierAutoReminders: z.boolean().optional(),
+        })
+        .parse(req.body ?? {});
+      const db = getDb();
+      const [ws] = await db
+        .select({ gates: workspaces.acceptanceGatesJson })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId))
+        .limit(1);
+      let current: Record<string, unknown> = {};
+      try {
+        current = ws?.gates ? (JSON.parse(ws.gates) as Record<string, unknown>) : {};
+      } catch {
+        current = {};
+      }
+      const next = {
+        ...current,
+        opportunityAutoRecompute:
+          body.opportunityAutoRecompute ?? (current.opportunityAutoRecompute !== false),
+        supplierAutoReminders:
+          body.supplierAutoReminders ?? (current.supplierAutoReminders !== false),
+      };
+      await db
+        .update(workspaces)
+        .set({ acceptanceGatesJson: JSON.stringify(next) })
+        .where(eq(workspaces.id, workspaceId));
+      return {
+        opportunityAutoRecompute: next.opportunityAutoRecompute,
+        supplierAutoReminders: next.supplierAutoReminders,
+      };
     },
   );
 

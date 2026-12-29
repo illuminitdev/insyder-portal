@@ -843,16 +843,47 @@ export async function deleteSupplierAccountGroup(
 /**
  * §05.2: Delivers due in-app reminders after rechecking record eligibility & version.
  */
-export async function deliverDueSupplierReminders(now = new Date()) {
+export async function deliverDueSupplierReminders(
+  now = new Date(),
+  opts?: { workspaceId?: string; force?: boolean },
+) {
   const db = getDb();
   const due = await db
     .select()
     .from(supplierReminders)
-    .where(and(eq(supplierReminders.status, "scheduled"), lte(supplierReminders.remindAt, now)));
+    .where(
+      opts?.workspaceId
+        ? and(
+            eq(supplierReminders.status, "scheduled"),
+            lte(supplierReminders.remindAt, now),
+            eq(supplierReminders.workspaceId, opts.workspaceId),
+          )
+        : and(eq(supplierReminders.status, "scheduled"), lte(supplierReminders.remindAt, now)),
+    );
+
+  const autoEnabledByWs = new Map<string, boolean>();
+  if (!opts?.force && due.length > 0) {
+    const wsIds = [...new Set(due.map((d) => d.workspaceId))];
+    const wsRows = await db
+      .select({ id: workspaces.id, gates: workspaces.acceptanceGatesJson })
+      .from(workspaces)
+      .where(inArray(workspaces.id, wsIds));
+    for (const w of wsRows) {
+      let enabled = true;
+      try {
+        const cfg = w.gates ? (JSON.parse(w.gates) as Record<string, unknown>) : {};
+        if (cfg.supplierAutoReminders === false) enabled = false;
+      } catch {
+        enabled = true;
+      }
+      autoEnabledByWs.set(w.id, enabled);
+    }
+  }
 
   let sent = 0;
   let cancelled = 0;
   for (const rem of due) {
+    if (!opts?.force && autoEnabledByWs.get(rem.workspaceId) === false) continue;
     const [rec] = await db
       .select()
       .from(supplierRecords)

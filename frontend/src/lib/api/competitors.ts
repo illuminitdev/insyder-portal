@@ -233,3 +233,10 @@ export function deleteSupplierAccountGroup(workspaceId: string, competitorId: st
     method: "DELETE",
   });
 }
+
+export function deliverSupplierReminders(workspaceId: string) {
+  return api<{ checked: number; sent: number; cancelled: number }>("/v1/supplier-reminders/deliver", {
+    method: "POST",
+    body: JSON.stringify({ workspaceId }),
+  });
+}
