@@ -7,6 +7,7 @@ import {
   deletePredictiveOpportunity,
   listPredictiveOpportunities,
   logPredictiveOpportunityActivity,
+  recomputeWorkspaceOpportunities,
   reviewPredictiveOpportunity,
   runOpportunityDetection,
   updatePredictiveEstimate,
@@ -106,6 +107,22 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
 
     reply.status(outcome.statusCode);
     return outcome.body;
+  });
+
+  app.post("/v1/opportunities/recompute", { preHandler: authenticateRequired }, async (req) => {
+    const body = parseField(
+      z.object({ workspaceId: z.string().trim().optional() }),
+      req.body ?? {},
+    );
+    const wsId = resolveWorkspaceId(req, body.workspaceId);
+    const m = await loadMembership(req, wsId);
+    requireCap(m, "discover");
+    await recomputeWorkspaceOpportunities({
+      tenantId: m.tenantId,
+      workspaceId: wsId,
+      userId: m.userId,
+    });
+    return { recomputed: true };
   });
 
   app.post("/v1/opportunities/:id/reviews", { preHandler: authenticateRequired }, async (req, reply) => {

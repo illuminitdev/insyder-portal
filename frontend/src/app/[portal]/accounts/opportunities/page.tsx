@@ -29,12 +29,14 @@ import {
   detectPredictiveOpportunities,
   listPredictiveOpportunities,
   logPredictiveActivity,
+  recomputePredictiveOpportunities,
   reviewPredictiveOpportunity,
   updatePredictiveEstimate,
   type PredictiveOpportunity,
   type PredictiveScoreBand,
   type PredictiveStage,
 } from "@/lib/api/predictiveOpportunities";
+import { getWorkerSettings, updateWorkerSettings } from "@/lib/api/settings";
 
 const BAND_BADGE: Record<PredictiveScoreBand, { tone: "green" | "amber" | "default"; label: string }> = {
   high: { tone: "green", label: "High (75–100)" },
@@ -69,13 +71,15 @@ export default function PredictiveOpportunitiesPage() {
   const [stageFilter, setStageFilter] = useState<PredictiveStage | "all">("all");
   const [loading, setLoading] = useState(true);
   const [detecting, setDetecting] = useState(false);
+  const [recomputing, setRecomputing] = useState(false);
+  const [autoRecompute, setAutoRecompute] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const loadOpportunities = useCallback(async () => {
     if (!workspaceId) return;
     try {
-      const [res, memRes, pbRes, mkRes] = await Promise.all([
+      const [res, memRes, pbRes, mkRes, wkRes] = await Promise.all([
         listPredictiveOpportunities(workspaceId, {
           scoreBand: bandFilter === "all" ? undefined : bandFilter,
           stage: stageFilter === "all" ? undefined : stageFilter,
@@ -83,11 +87,14 @@ export default function PredictiveOpportunitiesPage() {
         listMemberships(workspaceId).catch(() => ({ memberships: [] as MembershipRow[] })),
         listPlaybooks(workspaceId).catch(() => ({ playbooks: [] as PlaybookView[], activeTemplateKey: "infrastructure" })),
         listMarkets(workspaceId).catch(() => ({ markets: [] as MarketSummary[] })),
+        getWorkerSettings(workspaceId).catch(() => ({ opportunityAutoRecompute: true, supplierAutoReminders: true })),
       ]);
       setOpps(res.opportunities);
       setMembers(memRes.memberships.filter((m) => !m.revokedAt));
       setPlaybooks(pbRes.playbooks.filter((p) => !p.archived));
       setMarketsList(mkRes.markets);
+      setAutoRecompute(wkRes.opportunityAutoRecompute);
+      setSelectedMarketId((cur) => cur || mkRes.markets[0]?.id || "");
       setSelectedPlaybookKey((cur) => cur || pbRes.activeTemplateKey || "infrastructure");
       setError(null);
     } catch (e) {
@@ -132,7 +139,7 @@ export default function PredictiveOpportunitiesPage() {
         primaryEventType: pb?.rules.primaryEventType || "new_facility",
         supportingEventTypes: pb?.rules.supportingEventTypes?.length
           ? pb.rules.supportingEventTypes
-          : ["network_recruitment", "expansion", "infra_hiring"],
+          : ["network_recruitment", "expansion", "infra_hiring", "web_signal"],
         targetIndustries:
           marketIndustries?.length ? marketIndustries : pb?.rules.industries?.length ? pb.rules.industries : undefined,
         targetSizeBands: marketSizes?.length ? marketSizes : undefined,
@@ -266,6 +273,52 @@ export default function PredictiveOpportunitiesPage() {
                   <RefreshCw size={14} className={detecting ? "animate-spin" : ""} />
                   {detecting ? "Evaluating…" : "Run Detection"}
                 </Button>
+                <Button
+                  variant="secondary"
+                  disabled={recomputing}
+                  onClick={async () => {
+                    if (!workspaceId) return;
+                    setRecomputing(true);
+                    setError(null);
+                    try {
+                      await recomputePredictiveOpportunities(workspaceId);
+                      setNotice("Recomputed all workspace opportunities.");
+                      await loadOpportunities();
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Recompute failed");
+                    } finally {
+                      setRecomputing(false);
+                    }
+                  }}
+                >
+                  {recomputing ? "Recomputing…" : "Recompute All"}
+                </Button>
+                <select
+                  aria-label="Daily opportunity recompute schedule"
+                  title="Background worker daily recompute"
+                  value={autoRecompute ? "auto" : "manual"}
+                  onChange={async (e) => {
+                    if (!workspaceId) return;
+                    const enabled = e.target.value === "auto";
+                    try {
+                      const saved = await updateWorkerSettings(workspaceId, {
+                        opportunityAutoRecompute: enabled,
+                      });
+                      setAutoRecompute(saved.opportunityAutoRecompute);
+                      setNotice(
+                        saved.opportunityAutoRecompute
+                          ? "Daily background recompute enabled."
+                          : "Daily background recompute paused (manual only).",
+                      );
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not update worker setting");
+                    }
+                  }}
+                  className="h-9 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs"
+                >
+                  <option value="auto">Daily Recompute: Auto</option>
+                  <option value="manual">Daily Recompute: Manual</option>
+                </select>
               </div>
             }
           />

@@ -1072,6 +1072,7 @@ export async function getMarketAccounts(
       annualContractMin: market.annualContractMin,
       annualContractMax: market.annualContractMax,
       currency: market.currency,
+      refreshSchedule: (market.refreshSchedule as "manual" | "daily" | "weekly") ?? "manual",
       version: market.version,
       lastJobId: market.lastJobId,
     },
@@ -1099,6 +1100,7 @@ export async function updateMarket(
     annualContractMin?: number | null;
     annualContractMax?: number | null;
     currency?: string;
+    refreshSchedule?: "manual" | "daily" | "weekly";
   },
 ) {
   const db = getDb();
@@ -1124,6 +1126,8 @@ export async function updateMarket(
       annualContractMax:
         input.annualContractMax !== undefined ? input.annualContractMax : existing.annualContractMax,
       currency: input.currency !== undefined ? input.currency.trim() : existing.currency,
+      refreshSchedule:
+        input.refreshSchedule !== undefined ? input.refreshSchedule : existing.refreshSchedule,
       version: sql`${markets.version} + 1`,
       updatedAt: new Date(),
     })

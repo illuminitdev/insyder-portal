@@ -87,6 +87,7 @@ export type MarketAccountsResponse = {
     annualContractMin: number | null;
     annualContractMax: number | null;
     currency: string;
+    refreshSchedule: "manual" | "daily" | "weekly";
     version: number;
     lastJobId: string | null;
   };
@@ -199,6 +200,7 @@ export async function updateMarket(
     annualContractMin?: number | null;
     annualContractMax?: number | null;
     currency?: string;
+    refreshSchedule?: "manual" | "daily" | "weekly";
   },
 ) {
   return api<MarketSummary>(`/v1/markets/${encodeURIComponent(marketId)}`, {

@@ -4,6 +4,7 @@ import {
   accounts,
   competitors,
   evidence,
+  markets,
   playbookVersions,
   predictiveOpportunities,
   predictiveOpportunityActivities,
@@ -22,6 +23,7 @@ import {
 import { conflict, notFound, unprocessable } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
 import { shouldInferReplacementOpportunity } from "./competitors.js";
+import { classifySourceKind } from "./evidence.js";
 import { rulesOf } from "./playbooks.js";
 
 export type EvidenceCandidate = {
@@ -208,7 +210,12 @@ export async function runOpportunityDetection(input: {
     offerId: input.playbook?.offerId ?? "default",
     playbookId: input.playbook?.playbookId ?? "infrastructure",
     primaryEventType: input.playbook?.primaryEventType ?? "new_facility",
-    supportingEventTypes: input.playbook?.supportingEventTypes ?? ["network_recruitment", "expansion", "infra_hiring"],
+    supportingEventTypes: input.playbook?.supportingEventTypes ?? [
+      "network_recruitment",
+      "expansion",
+      "infra_hiring",
+      "web_signal",
+    ],
     targetIndustries: input.playbook?.targetIndustries ?? ["Manufacturing", "Infrastructure", "Technology"],
     targetSizeBands: input.playbook?.targetSizeBands ?? ["201-1000", "1000+"],
   };
@@ -231,6 +238,7 @@ export async function runOpportunityDetection(input: {
     .select()
     .from(accounts)
     .where(and(eq(accounts.workspaceId, input.workspaceId), isNull(accounts.archivedAt), isNull(accounts.deletedAt)));
+  const accDomainById = new Map(wsAccounts.map((a) => [a.id, a.domain]));
 
   const evRows = await db
     .select({ ev: evidence, src: sources })
@@ -241,6 +249,10 @@ export async function runOpportunityDetection(input: {
   const evByAccount = new Map<string, EvidenceCandidate[]>();
   for (const { ev, src } of evRows) {
     const list = evByAccount.get(ev.accountId) ?? [];
+    const effectiveSourceKind =
+      src.sourceKind === "procurement_notice"
+        ? classifySourceKind(src.canonicalUrl, accDomainById.get(ev.accountId))
+        : src.sourceKind;
     list.push({
       evidenceId: ev.id,
       sourceId: src.id,
@@ -249,7 +261,7 @@ export async function runOpportunityDetection(input: {
       url: src.canonicalUrl,
       title: src.title,
       excerpt: ev.excerpt,
-      sourceKind: src.sourceKind,
+      sourceKind: effectiveSourceKind,
       eventType: ev.eventType,
       eventDate: ev.eventDate,
       status: ev.status,
@@ -397,6 +409,44 @@ export async function runOpportunityDetection(input: {
     if (!acc.sizeBand) unknowns.push("Company size band unverified");
 
     if (!existing) {
+      // Avoid creating duplicate cards for the same account when another active opportunity
+      // already covers the exact same set of qualifying evidence items.
+      const siblingOpps = await db
+        .select({ id: predictiveOpportunities.id })
+        .from(predictiveOpportunities)
+        .where(
+          and(
+            eq(predictiveOpportunities.workspaceId, input.workspaceId),
+            eq(predictiveOpportunities.accountId, acc.id),
+            inArray(predictiveOpportunities.stage, ["open", "accepted"]),
+          ),
+        );
+      if (siblingOpps.length > 0) {
+        const siblingEv = await db
+          .select({
+            oppId: predictiveOpportunityEvidence.predictiveOpportunityId,
+            evidenceId: predictiveOpportunityEvidence.evidenceId,
+          })
+          .from(predictiveOpportunityEvidence)
+          .where(
+            inArray(
+              predictiveOpportunityEvidence.predictiveOpportunityId,
+              siblingOpps.map((o) => o.id),
+            ),
+          );
+        const byOpp = new Map<string, string[]>();
+        for (const row of siblingEv) {
+          const list = byOpp.get(row.oppId) ?? [];
+          list.push(row.evidenceId);
+          byOpp.set(row.oppId, list);
+        }
+        const nextEvKey = [...scored.qualifyingEvidenceIds].sort().join("|");
+        const hasDuplicateEvidence = [...byOpp.values()].some(
+          (ids) => [...ids].sort().join("|") === nextEvKey,
+        );
+        if (hasDuplicateEvidence) continue;
+      }
+
       const oppId = newId();
       await db.insert(predictiveOpportunities).values({
         id: oppId,
@@ -439,6 +489,20 @@ export async function runOpportunityDetection(input: {
     } else {
       const nextStage: PredictiveStage =
         existing.stage === "dismissed" || existing.stage === "stale" ? "open" : existing.stage;
+      const existingEvRows = await db
+        .select({ evidenceId: predictiveOpportunityEvidence.evidenceId })
+        .from(predictiveOpportunityEvidence)
+        .where(eq(predictiveOpportunityEvidence.predictiveOpportunityId, existing.id));
+      const existingEvSet = new Set(existingEvRows.map((r) => r.evidenceId));
+      const nextEvSet = new Set(scored.qualifyingEvidenceIds);
+      const evidenceChanged =
+        existingEvSet.size !== nextEvSet.size || [...nextEvSet].some((id) => !existingEvSet.has(id));
+      const changed =
+        existing.stage !== nextStage ||
+        existing.score !== scored.score ||
+        JSON.stringify(existing.factorBreakdown) !== JSON.stringify(scored.factorBreakdown) ||
+        evidenceChanged;
+
       await db
         .update(predictiveOpportunities)
         .set({
@@ -451,7 +515,7 @@ export async function runOpportunityDetection(input: {
           rationale: scored.rationale,
           unknownsJson: unknowns,
           contraryEvidenceJson: scored.contraryNotes,
-          version: sql`${predictiveOpportunities.version} + 1`,
+          ...(changed ? { version: sql`${predictiveOpportunities.version} + 1` } : {}),
           updatedAt: now,
         })
         .where(eq(predictiveOpportunities.id, existing.id));
@@ -462,15 +526,17 @@ export async function runOpportunityDetection(input: {
           .values({ id: newId(), predictiveOpportunityId: existing.id, evidenceId: evId, role: "supporting" })
           .onConflictDoNothing();
       }
-      await db.insert(predictiveOpportunityRevisions).values({
-        id: newId(),
-        predictiveOpportunityId: existing.id,
-        score: scored.score,
-        factorBreakdown: scored.factorBreakdown,
-        evidenceIds: scored.qualifyingEvidenceIds,
-        ruleVersion: "v1",
-      });
-      updatedCount++;
+      if (changed) {
+        await db.insert(predictiveOpportunityRevisions).values({
+          id: newId(),
+          predictiveOpportunityId: existing.id,
+          score: scored.score,
+          factorBreakdown: scored.factorBreakdown,
+          evidenceIds: scored.qualifyingEvidenceIds,
+          ruleVersion: "v1",
+        });
+        updatedCount++;
+      }
     }
   }
 
@@ -875,7 +941,7 @@ export async function recomputeWorkspaceOpportunities(input: {
   now?: Date;
 }) {
   const db = getDb();
-  const [existingOpps, wsPlaybooks] = await Promise.all([
+  const [existingOpps, wsPlaybooks, wsMarkets] = await Promise.all([
     db
       .select({ offerId: predictiveOpportunities.offerId, playbookId: predictiveOpportunities.playbookId })
       .from(predictiveOpportunities)
@@ -888,10 +954,22 @@ export async function recomputeWorkspaceOpportunities(input: {
       .from(playbookVersions)
       .where(eq(playbookVersions.workspaceId, input.workspaceId))
       .orderBy(desc(playbookVersions.version)),
+    db
+      .select({
+        id: markets.id,
+        reviewedCriteriaJson: markets.reviewedCriteriaJson,
+      })
+      .from(markets)
+      .where(eq(markets.workspaceId, input.workspaceId)),
   ]);
+
+  const marketCriteriaById = new Map(
+    wsMarkets.map((m) => [m.id, m.reviewedCriteriaJson]),
+  );
 
   const seenCombos = new Map<string, Partial<PlaybookRuleInput>>();
   const seenTemplates = new Set<string>();
+  const rulesByTemplateKey = new Map<string, Partial<PlaybookRuleInput>>();
   for (const pb of wsPlaybooks) {
     // Only evaluate the latest version of each playbook template.
     if (seenTemplates.has(pb.templateKey)) continue;
@@ -899,17 +977,26 @@ export async function recomputeWorkspaceOpportunities(input: {
 
     const rules = rulesOf(pb);
     if (rules.archived) continue;
+
+    const templateRule: Partial<PlaybookRuleInput> = {
+      ...(rules.primaryEventType ? { primaryEventType: rules.primaryEventType } : {}),
+      ...(rules.supportingEventTypes?.length ? { supportingEventTypes: rules.supportingEventTypes } : {}),
+      ...(rules.industries?.length ? { targetIndustries: rules.industries } : {}),
+    };
+    rulesByTemplateKey.set(pb.templateKey, templateRule);
+
     if (!rules.primaryEventType && !rules.offerId) continue;
 
     const offerId = rules.offerId || "default";
+    const marketCriteria = offerId !== "default" ? marketCriteriaById.get(offerId) : undefined;
     const key = `${offerId}::${pb.templateKey}`;
     if (!seenCombos.has(key)) {
       seenCombos.set(key, {
         offerId,
         playbookId: pb.templateKey,
-        primaryEventType: rules.primaryEventType,
-        supportingEventTypes: rules.supportingEventTypes,
-        targetIndustries: rules.industries?.length ? rules.industries : undefined,
+        ...templateRule,
+        ...(marketCriteria?.industries?.length ? { targetIndustries: marketCriteria.industries } : {}),
+        ...(marketCriteria?.sizeBands?.length ? { targetSizeBands: marketCriteria.sizeBands } : {}),
       });
     }
   }
@@ -917,7 +1004,15 @@ export async function recomputeWorkspaceOpportunities(input: {
   for (const row of existingOpps) {
     const key = `${row.offerId}::${row.playbookId}`;
     if (!seenCombos.has(key)) {
-      seenCombos.set(key, { offerId: row.offerId, playbookId: row.playbookId });
+      const templateRule = rulesByTemplateKey.get(row.playbookId);
+      const marketCriteria = row.offerId !== "default" ? marketCriteriaById.get(row.offerId) : undefined;
+      seenCombos.set(key, {
+        ...templateRule,
+        ...(marketCriteria?.industries?.length ? { targetIndustries: marketCriteria.industries } : {}),
+        ...(marketCriteria?.sizeBands?.length ? { targetSizeBands: marketCriteria.sizeBands } : {}),
+        offerId: row.offerId,
+        playbookId: row.playbookId,
+      });
     }
   }
 
@@ -925,7 +1020,13 @@ export async function recomputeWorkspaceOpportunities(input: {
     seenCombos.set("default::infrastructure", { offerId: "default", playbookId: "infrastructure" });
   }
 
-  for (const playbook of seenCombos.values()) {
+  const orderedCombos = [...seenCombos.values()].sort((a, b) => {
+    const aDef = (a.offerId ?? "default") === "default" ? 1 : 0;
+    const bDef = (b.offerId ?? "default") === "default" ? 1 : 0;
+    return aDef - bDef;
+  });
+
+  for (const playbook of orderedCombos) {
     await runOpportunityDetection({
       tenantId: input.tenantId,
       workspaceId: input.workspaceId,
@@ -942,12 +1043,22 @@ export async function recomputeWorkspaceOpportunities(input: {
 export async function runDailyOpportunityRecompute(now = new Date()) {
   const db = getDb();
   const activeWs = await db
-    .select({ id: workspaces.id, tenantId: workspaces.tenantId })
+    .select({
+      id: workspaces.id,
+      tenantId: workspaces.tenantId,
+      acceptanceGatesJson: workspaces.acceptanceGatesJson,
+    })
     .from(workspaces)
     .where(isNull(workspaces.deletedAt));
 
   let processed = 0;
   for (const ws of activeWs) {
+    try {
+      const cfg = ws.acceptanceGatesJson ? (JSON.parse(ws.acceptanceGatesJson) as Record<string, unknown>) : {};
+      if (cfg.opportunityAutoRecompute === false) continue;
+    } catch {
+      // ignore invalid JSON, treat as enabled
+    }
     const [hasEv] = await db
       .select({ id: evidence.id })
       .from(evidence)

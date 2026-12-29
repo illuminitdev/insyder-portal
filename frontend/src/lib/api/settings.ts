@@ -80,6 +80,22 @@ export function saveSkipReview(workspaceId: string, skipReview: boolean) {
   );
 }
 
+export type WorkerSettings = {
+  opportunityAutoRecompute: boolean;
+  supplierAutoReminders: boolean;
+};
+
+export function getWorkerSettings(workspaceId: string) {
+  return api<WorkerSettings>(`/v1/workspaces/${workspaceId}/settings/worker`);
+}
+
+export function updateWorkerSettings(workspaceId: string, body: Partial<WorkerSettings>) {
+  return api<WorkerSettings>(`/v1/workspaces/${workspaceId}/settings/worker`, {
+    method: "PUT",
+    body: JSON.stringify(body),
+  });
+}
+
 export type Connections = {
   research: { provider: string; configured: boolean };
   usage: { quotaMonthly: number; usedMonthly: number; periodStart: string | null };
