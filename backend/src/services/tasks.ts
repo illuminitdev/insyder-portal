@@ -1,6 +1,6 @@
-import { and, asc, eq, inArray, isNotNull, lt, notInArray, type SQL } from "drizzle-orm";
+import { and, asc, eq, getTableColumns, inArray, isNotNull, lt, notInArray, type SQL } from "drizzle-orm";
 import { getDb } from "../db/client.js";
-import { activities, tasks, type TaskStatus, type TaskType } from "../db/schema/index.js";
+import { accounts, activities, tasks, type TaskStatus, type TaskType } from "../db/schema/index.js";
 import { conflict, notFound, validationError } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
 import { isAccountSuppressed } from "./suppressions.js";
@@ -204,8 +204,12 @@ export async function listTasks(
     where.push(notInArray(tasks.status, ["completed", "cancelled"]));
   }
   return db
-    .select()
+    .select({
+      ...getTableColumns(tasks),
+      accountName: accounts.name,
+    })
     .from(tasks)
+    .leftJoin(accounts, eq(tasks.accountId, accounts.id))
     .where(and(...where))
     .orderBy(asc(tasks.dueAt));
 }
