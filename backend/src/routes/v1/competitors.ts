@@ -16,6 +16,7 @@ import {
   deleteCompetitor,
   deleteSupplierAccountGroup,
   deleteSupplierEvent,
+  deliverDueSupplierReminders,
   discoverSupplierSignalsWithExa,
   listCompetitors,
   listSupplierEvents,
@@ -255,5 +256,13 @@ export async function competitorRoutes(app: FastifyInstance) {
     const m = await loadMembership(req, wsId);
     requireCap(m, "view_accounts");
     return acknowledgeSupplierReminder(wsId, id);
+  });
+
+  app.post("/v1/supplier-reminders/deliver", { preHandler: authenticateRequired }, async (req) => {
+    const body = parseField(z.object({ workspaceId: z.string().trim().optional() }), req.body ?? {});
+    const wsId = resolveWorkspaceId(req, body.workspaceId);
+    const m = await loadMembership(req, wsId);
+    requireCap(m, "view_accounts");
+    return deliverDueSupplierReminders(new Date(), { workspaceId: wsId, force: true });
   });
 }

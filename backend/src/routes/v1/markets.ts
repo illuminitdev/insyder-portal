@@ -209,6 +209,7 @@ export async function marketRoutes(app: FastifyInstance) {
         annualContractMin: z.number().int().min(0).nullable().optional(),
         annualContractMax: z.number().int().min(0).nullable().optional(),
         currency: z.string().trim().min(1).max(10).optional(),
+        refreshSchedule: z.enum(["manual", "daily", "weekly"]).optional(),
       })
       .parse(req.body ?? {});
 

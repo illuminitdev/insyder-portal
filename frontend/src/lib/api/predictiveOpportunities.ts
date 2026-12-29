@@ -153,6 +153,13 @@ export async function deletePredictiveOpportunity(workspaceId: string, opportuni
   );
 }
 
+export async function recomputePredictiveOpportunities(workspaceId: string) {
+  return api<{ recomputed: boolean }>("/v1/opportunities/recompute", {
+    method: "POST",
+    body: JSON.stringify({ workspaceId }),
+  });
+}
+
 export async function updatePredictiveEstimate(
   workspaceId: string,
   opportunityId: string,

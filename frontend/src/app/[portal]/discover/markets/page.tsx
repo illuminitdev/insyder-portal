@@ -34,7 +34,6 @@ import {
   listMarkets,
   previewCsvImport,
   previewMarket,
-  researchMarketAccounts,
   resolveMarketSubsidiary,
   sendMarketAccountsToMonitor,
   updateMarket,
@@ -118,7 +117,6 @@ export default function MarketIntelligenceMapPage() {
   const [approvedSubsidiaries, setApprovedSubsidiaries] = useState<Record<string, boolean>>({});
   const [creatingMarket, setCreatingMarket] = useState(false);
   const [sendingMonitor, setSendingMonitor] = useState(false);
-  const [researchingSelected, setResearchingSelected] = useState(false);
 
   const loadMarkets = useCallback(async () => {
     if (!workspaceId) return;
@@ -329,35 +327,6 @@ export default function MarketIntelligenceMapPage() {
     }
   }
 
-  async function handleResearchSelected() {
-    if (!workspaceId || !marketView || selectedAccounts.size === 0) return;
-    if (
-      typeof window !== "undefined" &&
-      !window.confirm(
-        `Run deep Exa signal research on ${Math.min(selectedAccounts.size, 10)} selected account(s) and promote them to Accounts? (Uses 1 research unit)`,
-      )
-    ) {
-      return;
-    }
-    setResearchingSelected(true);
-    setError(null);
-    try {
-      const res = await researchMarketAccounts(
-        workspaceId,
-        marketView.market.id,
-        [...selectedAccounts],
-      );
-      setNotice(
-        `Researched ${res.researchedCount} account(s) and saved ${res.evidenceCreated} new evidence source(s).`,
-      );
-      await loadMarketDetail(marketView.market.id, filters, marketView.page);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Could not research selected accounts");
-    } finally {
-      setResearchingSelected(false);
-    }
-  }
-
   async function handleSendToMonitor() {
     if (!workspaceId || !marketView || selectedAccounts.size === 0) return;
     if (
@@ -427,6 +396,33 @@ export default function MarketIntelligenceMapPage() {
                   >
                     <Trash2 size={14} />
                   </Button>
+                  {marketView ? (
+                    <select
+                      aria-label="Refresh schedule"
+                      title="Automatic market refresh schedule"
+                      value={marketView.market.refreshSchedule ?? "manual"}
+                      onChange={async (e) => {
+                        if (!workspaceId || !selectedMarketId) return;
+                        const nextSchedule = e.target.value as "manual" | "daily" | "weekly";
+                        setError(null);
+                        try {
+                          await updateMarket(workspaceId, selectedMarketId, {
+                            version: marketView.market.version,
+                            refreshSchedule: nextSchedule,
+                          });
+                          setNotice(`Refresh schedule set to ${nextSchedule}.`);
+                          await loadMarketDetail(selectedMarketId, filters, marketView.page);
+                        } catch (err) {
+                          setError(err instanceof Error ? err.message : "Could not update refresh schedule");
+                        }
+                      }}
+                      className="rounded-lg border border-[var(--line)] bg-[var(--card)] px-2.5 py-2 text-xs text-[var(--foreground)]"
+                    >
+                      <option value="manual">Refresh: Manual</option>
+                      <option value="daily">Refresh: Daily</option>
+                      <option value="weekly">Refresh: Weekly</option>
+                    </select>
+                  ) : null}
                 </div>
               ) : null}
               <Button variant="primary" onClick={() => setBuilderOpen(true)}>
@@ -451,7 +447,7 @@ export default function MarketIntelligenceMapPage() {
               <p>
                 Map any specific product, service, or campaign independently of your main onboarding setup. Create a map
                 to see regional account coverage, filter by country, industry, or company size, and send high-fit
-                prospects straight to <strong>Monitors</strong> or <strong>Research</strong>.
+                prospects straight to <strong>Monitors</strong>.
               </p>
             </div>
           </div>
@@ -818,18 +814,9 @@ export default function MarketIntelligenceMapPage() {
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <Button
-                    variant="secondary"
-                    className="px-3 py-1.5 text-xs"
-                    disabled={selectedAccounts.size === 0 || researchingSelected || sendingMonitor}
-                    onClick={() => void handleResearchSelected()}
-                  >
-                    <Search size={13} />
-                    {researchingSelected ? "Researching…" : `Research ${selectedAccounts.size}`}
-                  </Button>
-                  <Button
                     variant="primary"
                     className="px-3 py-1.5 text-xs"
-                    disabled={selectedAccounts.size === 0 || sendingMonitor || researchingSelected}
+                    disabled={selectedAccounts.size === 0 || sendingMonitor}
                     onClick={() => void handleSendToMonitor()}
                   >
                     <Radio size={13} />

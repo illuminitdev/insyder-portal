@@ -26,6 +26,7 @@ import { Card } from "@/components/ui/Card";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { formatDate } from "@/lib/utils/dates";
 import { listMemberships, type MembershipRow } from "@/lib/api/memberships";
+import { getWorkerSettings, updateWorkerSettings } from "@/lib/api/settings";
 import {
   acknowledgeSupplierReminder,
   addSupplierAccountToMarket,
@@ -34,6 +35,7 @@ import {
   deleteCompetitor,
   deleteSupplierAccountGroup,
   deleteSupplierEvent,
+  deliverSupplierReminders,
   discoverSupplierSignals,
   listSupplierEvents,
   updateCompetitor,
@@ -66,6 +68,7 @@ export default function CompetitorsPage() {
   const [data, setData] = useState<SupplierEventsResponse | null>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [autoReminders, setAutoReminders] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
@@ -107,7 +110,7 @@ export default function CompetitorsPage() {
     if (!workspaceId) return;
     setLoading(true);
     try {
-      const [res, memRes] = await Promise.all([
+      const [res, memRes, wkRes] = await Promise.all([
         listSupplierEvents(workspaceId, {
           competitorId: filterCompId || undefined,
           product: filterProduct.trim() || undefined,
@@ -116,9 +119,11 @@ export default function CompetitorsPage() {
           windowDays: filterWindow,
         }),
         listMemberships(workspaceId).catch(() => ({ memberships: [] as MembershipRow[] })),
+        getWorkerSettings(workspaceId).catch(() => ({ opportunityAutoRecompute: true, supplierAutoReminders: true })),
       ]);
       setData(res);
       setMembers(memRes.memberships.filter((m) => !m.revokedAt));
+      setAutoReminders(wkRes.supplierAutoReminders);
       setError(null);
       if (!evCompId && res.competitors[0]) setEvCompId(res.competitors[0].id);
       if (!evAccId && res.accounts[0]) setEvAccId(res.accounts[0].id);
@@ -323,6 +328,61 @@ export default function CompetitorsPage() {
           <PageHeader
             title="Competitor Displacement Intelligence"
             description="Track incumbent suppliers, verify contract end dates vs. confirmed renewals, and spot credible replacement openings."
+            actions={
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  aria-label="Supplier reminder schedule"
+                  title="Background worker daily reminder delivery"
+                  value={autoReminders ? "auto" : "paused"}
+                  disabled={busy}
+                  onChange={async (e) => {
+                    if (!workspaceId) return;
+                    const enabled = e.target.value === "auto";
+                    setBusy(true);
+                    setError(null);
+                    try {
+                      const saved = await updateWorkerSettings(workspaceId, {
+                        supplierAutoReminders: enabled,
+                      });
+                      setAutoReminders(saved.supplierAutoReminders);
+                      setNotice(
+                        saved.supplierAutoReminders
+                          ? "Daily supplier reminders enabled."
+                          : "Daily supplier reminders paused.",
+                      );
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not update reminder setting");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                  className="h-9 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs"
+                >
+                  <option value="auto">Reminders: Auto</option>
+                  <option value="paused">Reminders: Paused</option>
+                </select>
+                <Button
+                  variant="secondary"
+                  disabled={busy}
+                  onClick={async () => {
+                    if (!workspaceId) return;
+                    setBusy(true);
+                    setError(null);
+                    try {
+                      const res = await deliverSupplierReminders(workspaceId);
+                      setNotice(`Checked ${res.checked} due reminder(s): ${res.sent} sent, ${res.cancelled} cancelled.`);
+                      await load();
+                    } catch (err) {
+                      setError(err instanceof Error ? err.message : "Could not check reminders");
+                    } finally {
+                      setBusy(false);
+                    }
+                  }}
+                >
+                  <Bell size={14} /> Check Reminders
+                </Button>
+              </div>
+            }
           />
 
           {notice && (

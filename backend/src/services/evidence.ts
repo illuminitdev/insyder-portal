@@ -71,12 +71,22 @@ export function classifyEventType(title?: string | null, excerpt?: string | null
   return kind?.trim() || "general_signal";
 }
 
+const JOB_BOARD_URL_RE =
+  /jobsglitch|linkedin\.com\/jobs|indeed\.|glassdoor\.|greenhouse\.io|lever\.co|myworkdayjobs|naukri\.|monster\.|wellfound\.|ashbyhq\.|smartrecruiters\.|\/jobs\/|\/careers\//;
+
 export function classifySourceKind(url: string, accountDomain?: string | null): string {
   const lowerUrl = url.toLowerCase();
   if (accountDomain && lowerUrl.includes(accountDomain.toLowerCase())) {
     return "buyer_published";
   }
-  if (/gov\.uk|europa\.eu|contractsfinder|ted\.europa|sam\.gov|tender|procurement/.test(lowerUrl)) {
+  if (JOB_BOARD_URL_RE.test(lowerUrl)) {
+    return "third_party";
+  }
+  if (
+    /gov\.uk|europa\.eu|contractsfinder|ted\.europa|sam\.gov|gem\.gov\.in|eprocure|etenders|find-tender/.test(
+      lowerUrl,
+    )
+  ) {
     return "procurement_notice";
   }
   return "third_party";
