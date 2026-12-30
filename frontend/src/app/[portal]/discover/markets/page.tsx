@@ -9,6 +9,7 @@ import {
   Info,
   Plus,
   Radio,
+  RotateCcw,
   Search,
   Table2,
   Trash2,
@@ -26,15 +27,16 @@ import { Modal } from "@/components/ui/Modal";
 import { RegionalMap } from "@/components/discover/RegionalMap";
 import { useWorkspace } from "@/hooks/useWorkspace";
 import { formatDate } from "@/lib/utils/dates";
-import { api } from "@/lib/api/client";
 import {
   createMarket,
   deleteMarket,
+  getJobStatus,
   getMarketAccounts,
   listMarkets,
   previewCsvImport,
   previewMarket,
   resolveMarketSubsidiary,
+  retryJob,
   sendMarketAccountsToMonitor,
   updateMarket,
   type CsvImportRowInput,
@@ -112,11 +114,21 @@ export default function MarketIntelligenceMapPage() {
   const [costCeiling, setCostCeiling] = useState<number>(5);
   const [marketName, setMarketName] = useState("");
   const [criteria, setCriteria] = useState<MarketCriteria | null>(null);
+  const [criteriaText, setCriteriaText] = useState({
+    industries: "",
+    countries: "",
+    sizeBands: "",
+    products: "",
+    technologies: "",
+  });
   const [csvRows, setCsvRows] = useState<CsvImportRowInput[]>([]);
   const [csvPreview, setCsvPreview] = useState<CsvPreviewResult | null>(null);
   const [approvedSubsidiaries, setApprovedSubsidiaries] = useState<Record<string, boolean>>({});
   const [creatingMarket, setCreatingMarket] = useState(false);
   const [sendingMonitor, setSendingMonitor] = useState(false);
+  const [failedJob, setFailedJob] = useState<{ id: string; message: string } | null>(null);
+  const [modalFailedJobId, setModalFailedJobId] = useState<string | null>(null);
+  const [retryingJob, setRetryingJob] = useState(false);
 
   const loadMarkets = useCallback(async () => {
     if (!workspaceId) return;
@@ -159,7 +171,22 @@ export default function MarketIntelligenceMapPage() {
         setContractMax(res.market.annualContractMax !== null ? String(res.market.annualContractMax) : "");
         setCurrency(res.market.currency || "GBP");
         setSelectedAccounts(new Set());
+        setFailedJob(null);
         setError(null);
+        if (res.market.lastJobId) {
+          void getJobStatus(res.market.lastJobId)
+            .then((job) => {
+              if (job.status === "failed") {
+                setFailedJob({
+                  id: job.id,
+                  message: job.error?.message || "The last market discovery job failed.",
+                });
+              }
+            })
+            .catch(() => {
+              // ignore transient job status check failure
+            });
+        }
       } catch (e) {
         setError(e instanceof Error ? e.message : "Could not load market accounts");
       }
@@ -191,6 +218,13 @@ export default function MarketIntelligenceMapPage() {
       });
       setPreviewToken(res.previewToken);
       setCriteria(res.criteria);
+      setCriteriaText({
+        industries: res.criteria.industries.join(", "),
+        countries: res.criteria.countries.join(", "),
+        sizeBands: res.criteria.sizeBands.join(", "),
+        products: res.criteria.products.join(", "),
+        technologies: res.criteria.technologies.join(", "),
+      });
       setEstimatedUnits(res.estimatedUnits);
       setCostCeiling(Math.max(res.estimatedUnits, 5));
       if (!marketName.trim()) {
@@ -219,24 +253,50 @@ export default function MarketIntelligenceMapPage() {
     }
   }
 
+  async function pollJobUntilDone(jobId: string) {
+    for (let attempt = 0; attempt < 30; attempt++) {
+      await new Promise((r) => setTimeout(r, 1000));
+      const job = await getJobStatus(jobId);
+      if (job.status === "complete" || job.status === "partial") return;
+      if (job.status === "failed") {
+        throw new Error(job.error?.message || "Market creation job failed");
+      }
+    }
+  }
+
   async function handleCreateMarket(e: React.FormEvent) {
     e.preventDefault();
     if (!workspaceId || !previewToken || !criteria) return;
     setCreatingMarket(true);
     setModalError(null);
+    setModalFailedJobId(null);
     setError(null);
+    let activeJobId: string | null = null;
     try {
       const key = typeof crypto !== "undefined" && crypto.randomUUID ? crypto.randomUUID() : String(Date.now());
       const approvedSubs =
         csvPreview?.ambiguousSubsidiaries
           .filter((s, idx) => approvedSubsidiaries[`${s.company}-${idx}`])
           .map((s) => ({ company: s.company, domain: s.domain, country: s.country })) ?? [];
+      const splitList = (s: string) =>
+        s
+          .split(",")
+          .map((v) => v.trim())
+          .filter(Boolean);
+      const reviewedCriteria: MarketCriteria = {
+        ...criteria,
+        industries: splitList(criteriaText.industries),
+        countries: splitList(criteriaText.countries).map((c) => c.toUpperCase()),
+        sizeBands: splitList(criteriaText.sizeBands),
+        products: splitList(criteriaText.products),
+        technologies: splitList(criteriaText.technologies),
+      };
       const res = await createMarket(
         {
           workspaceId,
           previewToken,
           name: marketName.trim() || criteria.offer.slice(0, 60),
-          reviewedCriteria: criteria,
+          reviewedCriteria,
           costCeiling,
           csvRows: csvRows.length > 0 ? csvRows : undefined,
           approvedSubsidiaries: approvedSubs.length > 0 ? approvedSubs : undefined,
@@ -244,20 +304,13 @@ export default function MarketIntelligenceMapPage() {
         key,
       );
       if (res.jobId && res.status !== "complete") {
+        activeJobId = res.jobId;
         setNotice("Building Market Intelligence Map…");
-        for (let attempt = 0; attempt < 30; attempt++) {
-          await new Promise((r) => setTimeout(r, 1000));
-          const job = await api<{ status: "queued" | "running" | "complete" | "partial" | "failed"; error?: { message: string } | null }>(
-            `/v1/jobs/${encodeURIComponent(res.jobId)}`,
-          );
-          if (job.status === "complete" || job.status === "partial") break;
-          if (job.status === "failed") {
-            throw new Error(job.error?.message || "Market creation job failed");
-          }
-        }
+        await pollJobUntilDone(res.jobId);
       }
       setBuilderOpen(false);
       setModalError(null);
+      setModalFailedJobId(null);
       setPreviewToken(null);
       setCriteria(null);
       setCsvRows([]);
@@ -267,9 +320,42 @@ export default function MarketIntelligenceMapPage() {
       await loadMarkets();
       setSelectedMarketId(res.marketId);
     } catch (err) {
+      if (activeJobId) setModalFailedJobId(activeJobId);
       setModalError(err instanceof Error ? err.message : "Could not create market");
     } finally {
       setCreatingMarket(false);
+    }
+  }
+
+  async function handleRetryJob(jobId: string, inModal: boolean) {
+    setRetryingJob(true);
+    if (inModal) setModalError(null);
+    else setError(null);
+    try {
+      await retryJob(jobId);
+      setNotice("Retrying Market Intelligence Map job…");
+      await pollJobUntilDone(jobId);
+      setFailedJob(null);
+      if (inModal) {
+        setModalFailedJobId(null);
+        setBuilderOpen(false);
+        setPreviewToken(null);
+        setCriteria(null);
+        setCsvRows([]);
+        setCsvPreview(null);
+        setApprovedSubsidiaries({});
+      }
+      setNotice("Market Intelligence Map job completed.");
+      await loadMarkets();
+      if (selectedMarketId) {
+        await loadMarketDetail(selectedMarketId, filters);
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : "Could not retry job";
+      if (inModal) setModalError(msg);
+      else setError(msg);
+    } finally {
+      setRetryingJob(false);
     }
   }
 
@@ -433,6 +519,21 @@ export default function MarketIntelligenceMapPage() {
         />
 
         {error ? <ErrorState message={error} /> : null}
+        {failedJob ? (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-900">
+            <span>Last market job failed: {failedJob.message}</span>
+            <Button
+              type="button"
+              variant="secondary"
+              className="px-3 py-1 text-xs"
+              disabled={retryingJob}
+              onClick={() => void handleRetryJob(failedJob.id, false)}
+            >
+              <RotateCcw size={13} />
+              {retryingJob ? "Retrying…" : "Retry failed job"}
+            </Button>
+          </div>
+        ) : null}
         {notice ? (
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-900">
             {notice}
@@ -616,7 +717,7 @@ export default function MarketIntelligenceMapPage() {
               )}
 
               {/* Filter Bar + Dynamic Segment & Contract Range Save */}
-              <div className="mt-4 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--line)] pt-3">
+              <div className="mt-4 space-y-3 border-t border-[var(--line)] pt-3">
                 <div className="flex flex-wrap items-center gap-1.5 text-xs">
                   {(["high", "partial", "low"] as const).map((level) => (
                     <button
@@ -643,35 +744,7 @@ export default function MarketIntelligenceMapPage() {
                           : "bg-[var(--chip-bg)] text-[var(--foreground)]"
                       }`}
                     >
-                      {act === "active_hypothesis" ? "Active hypothesis" : act}
-                    </button>
-                  ))}
-                  {marketView.market.reviewedCriteria.industries.map((ind) => (
-                    <button
-                      key={`ind-${ind}`}
-                      type="button"
-                      onClick={() => toggleFilter("industries", ind)}
-                      className={`rounded-full px-2.5 py-1 font-medium ${
-                        filters.industries?.includes(ind)
-                          ? "bg-[var(--brand)] text-white"
-                          : "bg-[var(--chip-bg)] text-[var(--foreground)]"
-                      }`}
-                    >
-                      {ind}
-                    </button>
-                  ))}
-                  {marketView.market.reviewedCriteria.sizeBands.map((sz) => (
-                    <button
-                      key={`sz-${sz}`}
-                      type="button"
-                      onClick={() => toggleFilter("sizeBands", sz)}
-                      className={`rounded-full px-2.5 py-1 font-medium ${
-                        filters.sizeBands?.includes(sz)
-                          ? "bg-[var(--brand)] text-white"
-                          : "bg-[var(--chip-bg)] text-[var(--foreground)]"
-                      }`}
-                    >
-                      {sz}
+                      {act === "active_hypothesis" ? "Active hypothesis" : act === "monitored" ? "Monitored" : "Untouched"}
                     </button>
                   ))}
                   {(["prospect", "customer", "blocked"] as const).map((cs) => (
@@ -688,31 +761,57 @@ export default function MarketIntelligenceMapPage() {
                       {cs}
                     </button>
                   ))}
-                  {(
-                    marketView.filterOptions?.growthSignals ??
-                    [...new Set(marketView.rows.map((r) => r.growthSignal).filter((g): g is string => Boolean(g)))]
-                  ).map(
-                    (g) => (
-                      <button
-                        key={`gr-${g}`}
-                        type="button"
-                        onClick={() => toggleFilter("growthSignals", g)}
-                        className={`rounded-full px-2.5 py-1 font-medium ${
-                          filters.growthSignals?.includes(g)
-                            ? "bg-[var(--brand)] text-white"
-                            : "bg-[var(--chip-bg)] text-[var(--foreground)]"
-                        }`}
-                      >
-                        Growth: {g}
-                      </button>
-                    ),
-                  )}
-                  {[
-                    ...new Set([
-                      ...(marketView.market.reviewedCriteria.technologies ?? []),
-                      ...(marketView.filterOptions?.technologies ?? marketView.rows.flatMap((r) => r.technologies)),
-                    ]),
-                  ].map((tech) => (
+                  {Array.from(
+                    new Set([...(marketView.filterOptions?.industries ?? []), ...(filters.industries ?? [])]),
+                  ).map((ind) => (
+                    <button
+                      key={`ind-${ind}`}
+                      type="button"
+                      onClick={() => toggleFilter("industries", ind)}
+                      className={`rounded-full px-2.5 py-1 font-medium ${
+                        filters.industries?.includes(ind)
+                          ? "bg-[var(--brand)] text-white"
+                          : "bg-[var(--chip-bg)] text-[var(--foreground)]"
+                      }`}
+                    >
+                      {ind}
+                    </button>
+                  ))}
+                  {Array.from(
+                    new Set([...(marketView.filterOptions?.sizeBands ?? []), ...(filters.sizeBands ?? [])]),
+                  ).map((sz) => (
+                    <button
+                      key={`sz-${sz}`}
+                      type="button"
+                      onClick={() => toggleFilter("sizeBands", sz)}
+                      className={`rounded-full px-2.5 py-1 font-medium ${
+                        filters.sizeBands?.includes(sz)
+                          ? "bg-[var(--brand)] text-white"
+                          : "bg-[var(--chip-bg)] text-[var(--foreground)]"
+                      }`}
+                    >
+                      {sz}
+                    </button>
+                  ))}
+                  {Array.from(
+                    new Set([...(marketView.filterOptions?.growthSignals ?? []), ...(filters.growthSignals ?? [])]),
+                  ).map((g) => (
+                    <button
+                      key={`gr-${g}`}
+                      type="button"
+                      onClick={() => toggleFilter("growthSignals", g)}
+                      className={`rounded-full px-2.5 py-1 font-medium ${
+                        filters.growthSignals?.includes(g)
+                          ? "bg-[var(--brand)] text-white"
+                          : "bg-[var(--chip-bg)] text-[var(--foreground)]"
+                      }`}
+                    >
+                      Growth: {g}
+                    </button>
+                  ))}
+                  {Array.from(
+                    new Set([...(marketView.filterOptions?.technologies ?? []), ...(filters.technologies ?? [])]),
+                  ).map((tech) => (
                     <button
                       key={`tech-${tech}`}
                       type="button"
@@ -726,25 +825,37 @@ export default function MarketIntelligenceMapPage() {
                       Tech: {tech}
                     </button>
                   ))}
-                  {(
-                    marketView.filterOptions?.incumbents ??
-                    [...new Set(marketView.rows.map((r) => r.incumbentName).filter((inc): inc is string => Boolean(inc)))]
-                  ).map(
-                    (inc) => (
-                      <button
-                        key={`inc-${inc}`}
-                        type="button"
-                        onClick={() => toggleFilter("incumbents", inc)}
-                        className={`rounded-full px-2.5 py-1 font-medium ${
-                          filters.incumbents?.includes(inc)
-                            ? "bg-[var(--brand)] text-white"
-                            : "bg-[var(--chip-bg)] text-[var(--foreground)]"
-                        }`}
-                      >
-                        Incumbent: {inc}
-                      </button>
-                    ),
-                  )}
+                  {Array.from(
+                    new Set([...(marketView.filterOptions?.incumbents ?? []), ...(filters.incumbents ?? [])]),
+                  ).map((inc) => (
+                    <button
+                      key={`inc-${inc}`}
+                      type="button"
+                      onClick={() => toggleFilter("incumbents", inc)}
+                      className={`rounded-full px-2.5 py-1 font-medium ${
+                        filters.incumbents?.includes(inc)
+                          ? "bg-[var(--brand)] text-white"
+                          : "bg-[var(--chip-bg)] text-[var(--foreground)]"
+                      }`}
+                    >
+                      Incumbent: {inc}
+                    </button>
+                  ))}
+                  {Object.values(filters).some((v) => Array.isArray(v) && v.length > 0) ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setFilters({});
+                        if (selectedMarketId && typeof window !== "undefined") {
+                          window.localStorage.removeItem(`market_filters_${selectedMarketId}`);
+                        }
+                        if (selectedMarketId) void loadMarketDetail(selectedMarketId, {});
+                      }}
+                      className="rounded-full px-2.5 py-1 font-medium text-[var(--brand-active)] hover:underline"
+                    >
+                      Clear filters
+                    </button>
+                  ) : null}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -951,6 +1062,7 @@ export default function MarketIntelligenceMapPage() {
           onClose={() => {
             setBuilderOpen(false);
             setModalError(null);
+            setModalFailedJobId(null);
           }}
           title="Define & Preview Market Map"
           size="lg"
@@ -961,6 +1073,20 @@ export default function MarketIntelligenceMapPage() {
               you can explore specific products, campaigns, or regions.
             </p>
             {modalError ? <ErrorState message={modalError} /> : null}
+            {modalFailedJobId ? (
+              <div className="flex justify-end">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  className="px-3 py-1.5 text-xs"
+                  disabled={retryingJob}
+                  onClick={() => void handleRetryJob(modalFailedJobId, true)}
+                >
+                  <RotateCcw size={13} />
+                  {retryingJob ? "Retrying…" : "Retry failed job"}
+                </Button>
+              </div>
+            ) : null}
             <form onSubmit={handlePreviewMarket} className="space-y-3">
               <div className="grid gap-3 md:grid-cols-2">
                 <label className="space-y-1 text-xs font-medium text-[var(--muted)]">
@@ -1039,13 +1165,8 @@ export default function MarketIntelligenceMapPage() {
                     <input
                       type="text"
                       required
-                      value={criteria.industries.join(", ")}
-                      onChange={(e) =>
-                        setCriteria({
-                          ...criteria,
-                          industries: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
-                        })
-                      }
+                      value={criteriaText.industries}
+                      onChange={(e) => setCriteriaText({ ...criteriaText, industries: e.target.value })}
                       className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-xs text-[var(--foreground)]"
                     />
                   </label>
@@ -1054,13 +1175,8 @@ export default function MarketIntelligenceMapPage() {
                     <input
                       type="text"
                       required
-                      value={criteria.countries.join(", ")}
-                      onChange={(e) =>
-                        setCriteria({
-                          ...criteria,
-                          countries: e.target.value.split(",").map((s) => s.trim().toUpperCase()).filter(Boolean),
-                        })
-                      }
+                      value={criteriaText.countries}
+                      onChange={(e) => setCriteriaText({ ...criteriaText, countries: e.target.value })}
                       className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-xs text-[var(--foreground)]"
                     />
                   </label>
@@ -1069,13 +1185,8 @@ export default function MarketIntelligenceMapPage() {
                     <input
                       type="text"
                       required
-                      value={criteria.sizeBands.join(", ")}
-                      onChange={(e) =>
-                        setCriteria({
-                          ...criteria,
-                          sizeBands: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
-                        })
-                      }
+                      value={criteriaText.sizeBands}
+                      onChange={(e) => setCriteriaText({ ...criteriaText, sizeBands: e.target.value })}
                       className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-xs text-[var(--foreground)]"
                     />
                   </label>
@@ -1086,13 +1197,8 @@ export default function MarketIntelligenceMapPage() {
                     Products (optional, comma-separated)
                     <input
                       type="text"
-                      value={criteria.products.join(", ")}
-                      onChange={(e) =>
-                        setCriteria({
-                          ...criteria,
-                          products: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
-                        })
-                      }
+                      value={criteriaText.products}
+                      onChange={(e) => setCriteriaText({ ...criteriaText, products: e.target.value })}
                       placeholder="e.g. SD-WAN, Cloud Connectivity"
                       className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-xs text-[var(--foreground)]"
                     />
@@ -1101,13 +1207,8 @@ export default function MarketIntelligenceMapPage() {
                     Relevant Technologies (optional, comma-separated)
                     <input
                       type="text"
-                      value={criteria.technologies.join(", ")}
-                      onChange={(e) =>
-                        setCriteria({
-                          ...criteria,
-                          technologies: e.target.value.split(",").map((s) => s.trim()).filter(Boolean),
-                        })
-                      }
+                      value={criteriaText.technologies}
+                      onChange={(e) => setCriteriaText({ ...criteriaText, technologies: e.target.value })}
                       placeholder="e.g. Cisco, AWS, Kubernetes"
                       className="h-9 w-full rounded-lg border border-[var(--line)] px-3 text-xs text-[var(--foreground)]"
                     />

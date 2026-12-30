@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, lte } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lte, ne } from "drizzle-orm";
 import { Exa } from "exa-js";
 import { getEnv } from "../config/env.js";
 import { getDb } from "../db/client.js";
@@ -21,7 +21,13 @@ import {
 import { conflict, notFound, unprocessable } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
 
-export const supplierMentionKinds = ["customer_reference", "comparison", "reseller", "news"] as const;
+export const supplierMentionKinds = [
+  "customer_reference",
+  "comparison",
+  "reseller",
+  "news",
+  "ambiguous_review",
+] as const;
 export type SupplierMentionKind = (typeof supplierMentionKinds)[number];
 
 export function normalizeAlias(alias: string): string {
@@ -598,6 +604,31 @@ export async function updateSupplierEvent(
   const nextEvidenceType: SupplierEvidenceType = input.replacementNotice
     ? "replacement_notice"
     : input.evidenceType ?? existing.evidenceType;
+
+  if (
+    nextStatus === "confirmed_use" &&
+    (nextEvidenceType === "migration_vacancy" || nextEvidenceType === "supplier_mention")
+  ) {
+    const [corroboratingAward] = await db
+      .select({ id: supplierRecords.id })
+      .from(supplierRecords)
+      .where(
+        and(
+          eq(supplierRecords.workspaceId, workspaceId),
+          eq(supplierRecords.accountId, existing.accountId),
+          eq(supplierRecords.competitorId, existing.competitorId),
+          eq(supplierRecords.evidenceType, "contract_award"),
+          ne(supplierRecords.status, "rejected"),
+          ne(supplierRecords.status, "historical_use"),
+        ),
+      )
+      .limit(1);
+    if (!corroboratingAward) {
+      throw unprocessable(
+        "A migration vacancy or single supplier mention alone cannot confirm current use; corroborate with a contract/award first.",
+      );
+    }
+  }
   const nextDateType = input.dateType ?? existing.dateType;
   const nextDateConfidence = input.dateConfidence ?? existing.dateConfidence;
   const nextVersion = existing.version + 1;
@@ -716,6 +747,16 @@ export async function discoverSupplierSignalsWithExa(
   let added = 0;
   for (const item of searchRes.results ?? []) {
     if (!item.url) continue;
+    const excerptText = (item.text || "").slice(0, 350);
+    const hay = `${item.title ?? ""} ${excerptText}`.toLowerCase();
+    const accToken = acc.name.trim().toLowerCase().split(/\s+/)[0] ?? "";
+    const hasAccMention =
+      (accToken.length >= 3 && hay.includes(accToken)) ||
+      (acc.domain ? hay.includes(acc.domain.toLowerCase()) : false);
+    const isShortSingleWord = !comp.name.trim().includes(" ") && comp.name.trim().length <= 5;
+    const hasProductMention = (comp.productsJson ?? []).some((p) => hay.includes(p.toLowerCase()));
+    const isAmbiguous = !hasAccMention || (isShortSingleWord && !hasProductMention);
+
     const idemKey = `exa:${acc.id}:${comp.id}:${item.url.slice(0, 140)}`;
     const res = await createSupplierEvent(
       workspaceId,
@@ -728,8 +769,8 @@ export async function discoverSupplierSignalsWithExa(
         dateConfidence: "unknown",
         sourceUrl: item.url,
         sourcePublisher: item.title || "Exa Web Search",
-        sourceExcerpt: (item.text || "").slice(0, 350) || null,
-        mentionKind: "news",
+        sourceExcerpt: excerptText || null,
+        mentionKind: isAmbiguous ? "ambiguous_review" : "news",
         idempotencyKey: idemKey,
       },
       actorId,

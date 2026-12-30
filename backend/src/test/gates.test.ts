@@ -226,8 +226,8 @@ describe.skipIf(!enabled)("Phase 1 release gates", () => {
     const acct = await createAccount("admin", "A", { name: "Acme Ltd", domain: "acme.co.uk", country: "UK" });
     const runId = await researchAccount("admin", acct.id, [ukItem(1)]);
 
-    // B uses A's workspace ID → no membership
-    expect((await call("adminB", "GET", `/v1/accounts/${acct.id}/brief?workspaceId=${ws.A.workspaceId}`)).statusCode).toBe(403);
+    // B uses A's workspace ID → no membership (hidden as 404 per §08)
+    expect((await call("adminB", "GET", `/v1/accounts/${acct.id}/brief?workspaceId=${ws.A.workspaceId}`)).statusCode).toBe(404);
     // B uses its own workspace with A's object IDs → not found
     expect((await call("adminB", "GET", `/v1/accounts/${acct.id}/brief?workspaceId=${ws.B.workspaceId}`)).statusCode).toBe(404);
     expect((await call("adminB", "GET", `/v1/research-runs/${runId}?workspaceId=${ws.B.workspaceId}`)).statusCode).toBe(404);

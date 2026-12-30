@@ -77,9 +77,13 @@ export async function startWorker(opts: StartWorkerOptions = {}) {
   registerWorker(
     await boss.work<MarketCreationJobData>(
       JOB_MARKET_CREATE,
-      { ...poll },
+      { includeMetadata: true, ...poll },
       tracked(async ([job]) => {
-        if (job) await executeMarketCreation(job.data);
+        if (!job) return;
+        await executeMarketCreation(job.data, {
+          retryCount: job.retryCount ?? 0,
+          retryLimit: job.retryLimit ?? 0,
+        });
       }),
     ),
   );

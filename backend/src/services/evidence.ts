@@ -1,7 +1,7 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { createHash } from "node:crypto";
 import { getDb } from "../db/client.js";
-import { evidence, sources, signals } from "../db/schema/index.js";
+import { accounts, evidence, sources, signals } from "../db/schema/index.js";
 import { newId } from "../utils/ids.js";
 import { canonicalizeUrl } from "../utils/normalize.js";
 import { notFound } from "../utils/errors.js";
@@ -106,6 +106,11 @@ export async function persistNormalizedEvidence(input: {
   const explanations: string[] = [];
 
   // Idempotent per item: a resumed run re-sees its own sources as duplicates (gate 10)
+  const [accRow] = await db
+    .select({ domain: accounts.domain })
+    .from(accounts)
+    .where(eq(accounts.id, input.accountId))
+    .limit(1);
   const existingForAccount = await db
     .select({
       id: evidence.id,
@@ -125,7 +130,7 @@ export async function persistNormalizedEvidence(input: {
     const efp = eventFingerprint(item.title, item.eventDate);
 
     const evType = classifyEventType(item.title, item.excerpt, item.signalKind);
-    const srcKind = classifySourceKind(canonicalUrl);
+    const srcKind = classifySourceKind(canonicalUrl, accRow?.domain);
 
     // Source rows are shared per workspace by canonical URL
     await db

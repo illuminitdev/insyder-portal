@@ -208,6 +208,12 @@ export const PORTALS: Record<PortalKey, Portal> = {
         ],
       },
       {
+        key: "discover",
+        label: "Discover",
+        Icon: Compass,
+        items: [{ href: "/discover/markets", label: "Market map" }],
+      },
+      {
         key: "accounts",
         label: "Accounts",
         Icon: Building2,

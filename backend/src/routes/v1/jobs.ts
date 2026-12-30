@@ -6,6 +6,7 @@ import { markets, researchRuns, type MarketCriteria } from "../../db/schema/inde
 import { authenticateRequired } from "../../middleware/authenticate.js";
 import { loadMembership, requireCap } from "../../middleware/requireMembership.js";
 import { conflict, notFound, validationError } from "../../utils/errors.js";
+import { runIdempotent } from "../../utils/idempotency.js";
 import { reserveResearchBudget } from "../../services/budget.js";
 import { executeMarketCreation, type MarketCreationJobData } from "../../services/markets.js";
 import { getBoss, JOB_MARKET_CREATE, wakeWorkers } from "../../jobs/queue.js";
@@ -74,57 +75,73 @@ export async function jobRoutes(app: FastifyInstance) {
     const m = await loadMembership(req, run.workspaceId);
     requireCap(m, "discover");
 
-    if (mapJobState(run.status) !== "failed") {
-      throw conflict("Only failed jobs can be retried.");
-    }
-    if (run.mode !== "market_discovery") {
-      throw validationError(`Manual retry is not supported for job mode "${run.mode}".`);
-    }
+    const idempotencyKey =
+      typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
 
-    const [market] = await db
-      .select()
-      .from(markets)
-      .where(eq(markets.lastJobId, run.id))
-      .limit(1);
-    if (!market) throw notFound("Associated market not found for retry");
-
-    const reservedUnits = Math.max(1, run.budgetReserved);
-    await reserveResearchBudget(m.tenantId, reservedUnits);
-    await db
-      .update(researchRuns)
-      .set({
-        status: "queued",
-        progressPct: 0,
-        errorCode: null,
-        errorMessage: null,
-        completedAt: null,
-      })
-      .where(eq(researchRuns.id, run.id));
-
-    const jobData: MarketCreationJobData = {
-      tenantId: m.tenantId,
+    const out = await runIdempotent<{ id: string; status: string }>({
       workspaceId: run.workspaceId,
-      userId: m.userId,
-      marketId: market.id,
-      jobId: run.id,
-      reviewedCriteria: market.reviewedCriteriaJson as MarketCriteria,
-      reservedUnits,
-    };
+      routeKey: `POST /v1/jobs/${id}/retry`,
+      idempotencyKey,
+      payload: { jobId: id },
+      execute: async () => {
+        if (mapJobState(run.status) !== "failed") {
+          throw conflict("Only failed jobs can be retried.");
+        }
+        if (run.mode !== "market_discovery") {
+          throw validationError(`Manual retry is not supported for job mode "${run.mode}".`);
+        }
 
-    if (!process.env.VITEST) {
-      try {
-        const boss = await getBoss();
-        await boss.send(JOB_MARKET_CREATE, jobData, { singletonKey: `${run.id}:retry:${Date.now()}` });
-        wakeWorkers();
-        reply.status(202);
-        return { id: run.id, status: "queued" as const };
-      } catch {
-        // Fall back to inline execution if pg-boss is unavailable
-      }
-    }
+        const [market] = await db
+          .select()
+          .from(markets)
+          .where(eq(markets.lastJobId, run.id))
+          .limit(1);
+        if (!market) throw notFound("Associated market not found for retry");
 
-    const done = await executeMarketCreation(jobData);
-    reply.status(202);
-    return { id: run.id, status: done.status };
+        const reservedUnits = Math.max(1, run.budgetReserved);
+        await reserveResearchBudget(m.tenantId, reservedUnits);
+        await db
+          .update(researchRuns)
+          .set({
+            status: "queued",
+            progressPct: 0,
+            errorCode: null,
+            errorMessage: null,
+            completedAt: null,
+          })
+          .where(eq(researchRuns.id, run.id));
+
+        const jobData: MarketCreationJobData = {
+          tenantId: m.tenantId,
+          workspaceId: run.workspaceId,
+          userId: m.userId,
+          marketId: market.id,
+          jobId: run.id,
+          reviewedCriteria: market.reviewedCriteriaJson as MarketCriteria,
+          reservedUnits,
+        };
+
+        if (!process.env.VITEST) {
+          try {
+            const boss = await getBoss();
+            await boss.send(JOB_MARKET_CREATE, jobData, {
+              singletonKey: `${run.id}:retry:${Date.now()}`,
+              retryLimit: 3,
+              retryBackoff: true,
+            });
+            wakeWorkers();
+            return { statusCode: 202, body: { id: run.id, status: "queued" as const } };
+          } catch {
+            // Fall back to inline execution if pg-boss is unavailable
+          }
+        }
+
+        const done = await executeMarketCreation(jobData);
+        return { statusCode: 202, body: { id: run.id, status: done.status } };
+      },
+    });
+
+    reply.status(out.statusCode);
+    return out.body;
   });
 }

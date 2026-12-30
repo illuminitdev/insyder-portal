@@ -57,7 +57,7 @@ export async function loadMembership(req: FastifyRequest, workspaceId: string): 
     .limit(1);
 
   const row = rows[0];
-  if (!row) throw forbidden("No membership for this workspace");
+  if (!row) throw notFound("Workspace not found");
   const ctx: MembershipContext = {
     membershipId: row.membershipId,
     tenantId: row.tenantId,

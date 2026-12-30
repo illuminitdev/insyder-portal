@@ -87,6 +87,7 @@ export async function detectPredictiveOpportunities(
   idempotencyKey: string,
   playbook?: {
     offerId?: string;
+    marketId?: string | null;
     playbookId?: string;
     primaryEventType?: string;
     supportingEventTypes?: string[];

@@ -239,22 +239,6 @@ export async function sendMarketAccountsToMonitor(
   );
 }
 
-export async function researchMarketAccounts(
-  workspaceId: string,
-  marketId: string,
-  accountIds: string[],
-  idempotencyKey = makeIdempotencyKey(),
-) {
-  return api<{ jobId: string; researchedCount: number; evidenceCreated: number; excludedCount: number }>(
-    `/v1/markets/${encodeURIComponent(marketId)}/research`,
-    {
-      method: "POST",
-      headers: { "Idempotency-Key": idempotencyKey },
-      body: JSON.stringify({ workspaceId, accountIds }),
-    },
-  );
-}
-
 export async function resolveMarketSubsidiary(
   workspaceId: string,
   marketId: string,

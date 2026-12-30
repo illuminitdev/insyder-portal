@@ -620,6 +620,22 @@ export async function updateBuyingCommittee(
     const u = patch.updateMember;
     const nextStatus = u.employerChanged ? "archived" : u.status;
     const isVerified = nextStatus === "confirmed" || nextStatus === "rejected" || nextStatus === "archived";
+
+    let targetWhere = and(eq(committeeMembers.id, u.memberId), eq(committeeMembers.opportunityId, opp.id));
+    if (u.employerChanged) {
+      const [targetRow] = await db
+        .select({ id: committeeMembers.id, contactId: committeeMembers.contactId })
+        .from(committeeMembers)
+        .where(and(eq(committeeMembers.id, u.memberId), eq(committeeMembers.opportunityId, opp.id)))
+        .limit(1);
+      if (targetRow?.contactId) {
+        targetWhere = and(
+          eq(committeeMembers.opportunityId, opp.id),
+          eq(committeeMembers.contactId, targetRow.contactId),
+        );
+      }
+    }
+
     await db
       .update(committeeMembers)
       .set({
@@ -641,7 +657,7 @@ export async function updateBuyingCommittee(
         ...(isVerified ? { verifiedBy: actorId, verifiedAt: now } : {}),
         updatedAt: now,
       })
-      .where(and(eq(committeeMembers.id, u.memberId), eq(committeeMembers.opportunityId, opp.id)));
+      .where(targetWhere);
   }
 
   if (patch.replaceMember) {

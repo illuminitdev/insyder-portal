@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, isNull, or, sql } from "drizzle-orm";
 import { getDb } from "../db/client.js";
 import {
   accounts,
@@ -45,6 +45,7 @@ export type EvidenceCandidate = {
 
 export type PlaybookRuleInput = {
   offerId: string;
+  marketId?: string | null;
   playbookId: string;
   primaryEventType: string;
   supportingEventTypes: string[];
@@ -208,17 +209,35 @@ export async function runOpportunityDetection(input: {
 
   const playbook: PlaybookRuleInput = {
     offerId: input.playbook?.offerId ?? "default",
+    marketId: input.playbook?.marketId ?? null,
     playbookId: input.playbook?.playbookId ?? "infrastructure",
     primaryEventType: input.playbook?.primaryEventType ?? "new_facility",
-    supportingEventTypes: input.playbook?.supportingEventTypes ?? [
-      "network_recruitment",
-      "expansion",
-      "infra_hiring",
-      "web_signal",
-    ],
+    supportingEventTypes: Array.from(
+      new Set([
+        ...(input.playbook?.supportingEventTypes ?? [
+          "network_recruitment",
+          "expansion",
+          "infra_hiring",
+          "web_signal",
+        ]),
+        "contract_award",
+        "migration_vacancy",
+        "replacement_notice",
+      ]),
+    ),
     targetIndustries: input.playbook?.targetIndustries ?? ["Manufacturing", "Infrastructure", "Technology"],
     targetSizeBands: input.playbook?.targetSizeBands ?? ["201-1000", "1000+"],
   };
+
+  let resolvedMarketId: string | null = playbook.marketId ?? null;
+  if (!resolvedMarketId && playbook.offerId && playbook.offerId !== "default") {
+    const [matchedMarket] = await db
+      .select({ id: markets.id })
+      .from(markets)
+      .where(and(eq(markets.id, playbook.offerId), eq(markets.workspaceId, input.workspaceId)))
+      .limit(1);
+    if (matchedMarket) resolvedMarketId = matchedMarket.id;
+  }
 
   await db.insert(researchRuns).values({
     id: jobId,
@@ -249,10 +268,11 @@ export async function runOpportunityDetection(input: {
   const evByAccount = new Map<string, EvidenceCandidate[]>();
   for (const { ev, src } of evRows) {
     const list = evByAccount.get(ev.accountId) ?? [];
+    const classifiedKind = classifySourceKind(src.canonicalUrl, accDomainById.get(ev.accountId));
     const effectiveSourceKind =
-      src.sourceKind === "procurement_notice"
-        ? classifySourceKind(src.canonicalUrl, accDomainById.get(ev.accountId))
-        : src.sourceKind;
+      src.sourceKind === "buyer_published" || src.sourceKind === "procurement_notice"
+        ? src.sourceKind
+        : classifiedKind;
     list.push({
       evidenceId: ev.id,
       sourceId: src.id,
@@ -453,6 +473,7 @@ export async function runOpportunityDetection(input: {
         tenantId: input.tenantId,
         workspaceId: input.workspaceId,
         accountId: acc.id,
+        marketId: resolvedMarketId,
         offerId: playbook.offerId,
         playbookId: playbook.playbookId,
         stage: "open",
@@ -506,6 +527,7 @@ export async function runOpportunityDetection(input: {
       await db
         .update(predictiveOpportunities)
         .set({
+          ...(resolvedMarketId ? { marketId: resolvedMarketId } : {}),
           stage: nextStage,
           score: scored.score,
           scoreBand: scored.scoreBand,
@@ -566,7 +588,14 @@ export async function listPredictiveOpportunities(
 ) {
   const db = getDb();
   const conds = [eq(predictiveOpportunities.workspaceId, workspaceId)];
-  if (filters.marketId) conds.push(eq(predictiveOpportunities.marketId, filters.marketId));
+  if (filters.marketId) {
+    conds.push(
+      or(
+        eq(predictiveOpportunities.marketId, filters.marketId),
+        eq(predictiveOpportunities.offerId, filters.marketId),
+      )!,
+    );
+  }
   if (filters.ownerId) conds.push(eq(predictiveOpportunities.ownerId, filters.ownerId));
   if (filters.playbookId) conds.push(eq(predictiveOpportunities.playbookId, filters.playbookId));
   if (filters.stage) conds.push(eq(predictiveOpportunities.stage, filters.stage));
