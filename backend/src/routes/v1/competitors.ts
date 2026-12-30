@@ -97,7 +97,7 @@ export async function competitorRoutes(app: FastifyInstance) {
       .parse(req.body ?? {});
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
+    requireCap(m, "qualify");
     return updateCompetitor(wsId, id, body);
   });
 
@@ -201,7 +201,7 @@ export async function competitorRoutes(app: FastifyInstance) {
       .parse(req.body ?? {});
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
+    requireCap(m, "qualify");
     return discoverSupplierSignalsWithExa(wsId, body, m.userId);
   });
 
@@ -223,7 +223,7 @@ export async function competitorRoutes(app: FastifyInstance) {
     const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
     const wsId = resolveWorkspaceId(req);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
+    requireCap(m, "qualify");
     return deleteCompetitor(wsId, id);
   });
 
@@ -231,7 +231,7 @@ export async function competitorRoutes(app: FastifyInstance) {
     const { id } = z.object({ id: z.string().trim().min(1) }).parse(req.params);
     const wsId = resolveWorkspaceId(req);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
+    requireCap(m, "qualify");
     return deleteSupplierEvent(wsId, id);
   });
 
@@ -245,7 +245,7 @@ export async function competitorRoutes(app: FastifyInstance) {
       .parse(req.query ?? {});
     const wsId = resolveWorkspaceId(req, q.workspaceId);
     const m = await loadMembership(req, wsId);
-    requireCap(m, "view_accounts");
+    requireCap(m, "qualify");
     return deleteSupplierAccountGroup(wsId, q.competitorId, q.accountId);
   });
 

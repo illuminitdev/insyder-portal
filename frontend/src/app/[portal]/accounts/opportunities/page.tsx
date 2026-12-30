@@ -5,6 +5,7 @@ import {
   AlertTriangle,
   Check,
   ExternalLink,
+  Info,
   RefreshCw,
   RotateCcw,
   Search,
@@ -135,11 +136,19 @@ export default function PredictiveOpportunitiesPage() {
       }
       const res = await detectPredictiveOpportunities(workspaceId, key, {
         offerId: selectedMarketId || "default",
+        marketId: selectedMarketId || null,
         playbookId: pb?.templateKey || selectedPlaybookKey || "infrastructure",
         primaryEventType: pb?.rules.primaryEventType || "new_facility",
-        supportingEventTypes: pb?.rules.supportingEventTypes?.length
-          ? pb.rules.supportingEventTypes
-          : ["network_recruitment", "expansion", "infra_hiring", "web_signal"],
+        supportingEventTypes: Array.from(
+          new Set([
+            ...(pb?.rules.supportingEventTypes?.length
+              ? pb.rules.supportingEventTypes
+              : ["network_recruitment", "expansion", "infra_hiring", "web_signal"]),
+            "contract_award",
+            "migration_vacancy",
+            "replacement_notice",
+          ]),
+        ),
         targetIndustries:
           marketIndustries?.length ? marketIndustries : pb?.rules.industries?.length ? pb.rules.industries : undefined,
         targetSizeBands: marketSizes?.length ? marketSizes : undefined,
@@ -329,6 +338,20 @@ export default function PredictiveOpportunitiesPage() {
               {notice}
             </div>
           ) : null}
+
+          <div className="rounded-[12px] border border-[var(--line)] bg-[var(--soft)] px-4 py-3 text-xs text-[var(--muted)]">
+            <div className="flex items-start gap-2.5">
+              <Info size={16} className="mt-0.5 shrink-0 text-[var(--brand-active)]" aria-hidden />
+              <div className="space-y-1">
+                <p className="font-semibold text-[var(--foreground)]">How Predictive Opportunity Engine is used</p>
+                <p>
+                  Spot accounts showing at least two independent buying signals within 90 days, ranked transparently by
+                  fit, evidence, recency, and source quality. Review the rationale, then accept and assign a seller,
+                  request research, or dismiss.
+                </p>
+              </div>
+            </div>
+          </div>
 
           {/* Filters */}
           <Card className="space-y-3 p-3.5 text-xs">

@@ -9,6 +9,7 @@ import {
   Check,
   CheckCircle2,
   GitBranch,
+  Info,
   Plus,
   RefreshCw,
   Sparkles,
@@ -99,13 +100,30 @@ export default function BuyingCommitteePage() {
   const [memberPriorities, setMemberPriorities] = useState("");
   const [memberInfluenceRationale, setMemberInfluenceRationale] = useState("");
   const [memberNextAction, setMemberNextAction] = useState("");
+  const [memberLastInteractionAt, setMemberLastInteractionAt] = useState("");
+  const [memberSourceDate, setMemberSourceDate] = useState("");
+  const [memberEvidenceIds, setMemberEvidenceIds] = useState("");
   const [memberVerificationNote, setMemberVerificationNote] = useState("");
+
+  const [editingMemberId, setEditingMemberId] = useState<string | null>(null);
+  const [editDraft, setEditDraft] = useState<{
+    responsibilities: string;
+    priorities: string;
+    influence: CommitteeInfluenceLevel;
+    influenceRationale: string;
+    lastInteractionAt: string;
+    sourceDate: string;
+    nextAction: string;
+    evidenceIdsText: string;
+    verificationNote: string;
+  } | null>(null);
 
   const [fromId, setFromId] = useState("");
   const [toId, setToId] = useState("");
   const [relKind, setRelKind] = useState<CommitteeRelationshipKind>("reports_to");
   const [relConfidence, setRelConfidence] = useState<CommitteeRelationshipConfidence>("hypothesis");
   const [relNote, setRelNote] = useState("");
+  const [relEvidenceIds, setRelEvidenceIds] = useState("");
   const [relView, setRelView] = useState<"map" | "list">("map");
 
   const effectiveOppId = data?.opportunity?.id ?? opportunityId;
@@ -191,6 +209,12 @@ export default function BuyingCommitteePage() {
           responsibilities: memberResponsibilities.trim() || null,
           priorities: memberPriorities.trim() || null,
           influenceRationale: memberInfluenceRationale.trim() || null,
+          lastInteractionAt: memberLastInteractionAt || null,
+          sourceDate: memberSourceDate || null,
+          evidenceIdsJson: memberEvidenceIds
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
           nextAction: memberNextAction.trim() || null,
           verificationNote: memberVerificationNote.trim() || null,
         },
@@ -204,6 +228,9 @@ export default function BuyingCommitteePage() {
     setMemberPriorities("");
     setMemberInfluenceRationale("");
     setMemberNextAction("");
+    setMemberLastInteractionAt("");
+    setMemberSourceDate("");
+    setMemberEvidenceIds("");
     setMemberVerificationNote("");
   }
 
@@ -225,10 +252,15 @@ export default function BuyingCommitteePage() {
           kind: relKind,
           confidence: relConfidence,
           note: relNote.trim() || null,
+          evidenceIdsJson: relEvidenceIds
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean),
         },
       });
       setData(res);
       setRelNote("");
+      setRelEvidenceIds("");
       setNotice("Added relationship.");
     } catch (err) {
       setRelError(err instanceof Error ? err.message : "Could not add relationship");
@@ -313,6 +345,20 @@ export default function BuyingCommitteePage() {
           )}
 
           {error && <ErrorState message={error} />}
+
+          <div className="rounded-[12px] border border-[var(--line)] bg-[var(--soft)] px-4 py-3 text-xs text-[var(--muted)]">
+            <div className="flex items-start gap-2.5">
+              <Info size={16} className="mt-0.5 shrink-0 text-[var(--brand-active)]" aria-hidden />
+              <div className="space-y-1">
+                <p className="font-semibold text-[var(--foreground)]">How Buying Committee Intelligence is used</p>
+                <p>
+                  Map decision roles, track reporting and influence relationships, and spot missing stakeholders across
+                  an opportunity. Confirm or reject proposed roles, protect human edits from auto-refresh, and push role
+                  gaps into research tasks or <strong>AI Sales Strategist</strong> discovery questions.
+                </p>
+              </div>
+            </div>
+          </div>
 
           {wsLoading || loading ? (
             <LoadingState label="Loading buying committee..." />
@@ -550,6 +596,40 @@ export default function BuyingCommitteePage() {
                       className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
                     />
                   </div>
+                  <div className="grid gap-2 md:grid-cols-4">
+                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                      <span className="shrink-0">Last interaction</span>
+                      <input
+                        type="date"
+                        value={memberLastInteractionAt}
+                        onChange={(e) => setMemberLastInteractionAt(e.target.value)}
+                        className="h-8 w-full rounded border border-[var(--line)] bg-white px-2 text-xs text-[var(--foreground)]"
+                      />
+                    </label>
+                    <label className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                      <span className="shrink-0">Source date</span>
+                      <input
+                        type="date"
+                        value={memberSourceDate}
+                        onChange={(e) => setMemberSourceDate(e.target.value)}
+                        className="h-8 w-full rounded border border-[var(--line)] bg-white px-2 text-xs text-[var(--foreground)]"
+                      />
+                    </label>
+                    <input
+                      type="text"
+                      value={memberEvidenceIds}
+                      onChange={(e) => setMemberEvidenceIds(e.target.value)}
+                      placeholder="Evidence IDs (comma-separated, optional)"
+                      className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                    />
+                    <input
+                      type="text"
+                      value={memberVerificationNote}
+                      onChange={(e) => setMemberVerificationNote(e.target.value)}
+                      placeholder="Verification note (optional)"
+                      className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                    />
+                  </div>
                 </form>
 
                 {data.members.length === 0 ? (
@@ -561,11 +641,13 @@ export default function BuyingCommitteePage() {
                     {data.members.map((m) => {
                       const mb = MEMBER_BADGE[m.status] ?? MEMBER_BADGE.suggested;
                       const roleLabel = data.roles.find((r) => r.roleKey === m.roleKey)?.roleLabel ?? m.roleKey;
+                      const isEditing = editingMemberId === m.id && editDraft !== null;
                       return (
                         <div
                           key={m.id}
-                          className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-[var(--line)] p-3.5"
+                          className="space-y-3 rounded-lg border border-[var(--line)] p-3.5"
                         >
+                        <div className="flex flex-wrap items-start justify-between gap-3">
                           <div className="space-y-1">
                             <div className="flex flex-wrap items-center gap-2">
                               <span className="text-sm font-semibold text-[var(--foreground)]">{m.personName}</span>
@@ -594,10 +676,11 @@ export default function BuyingCommitteePage() {
                                 <strong>Next action:</strong> {m.nextAction}
                               </p>
                             )}
-                            {(m.lastInteractionAt || m.sourceDate || m.verificationNote || m.verifiedAt) && (
+                            {(m.lastInteractionAt || m.sourceDate || m.verificationNote || m.verifiedAt || m.evidenceIdsJson?.length) && (
                               <p className="text-[11px] text-[var(--muted)]">
                                 {m.lastInteractionAt ? `Last interaction: ${m.lastInteractionAt.slice(0, 10)} · ` : ""}
                                 {m.sourceDate ? `Source date: ${m.sourceDate.slice(0, 10)} · ` : ""}
+                                {m.evidenceIdsJson?.length ? `Evidence: ${m.evidenceIdsJson.join(", ")} · ` : ""}
                                 {m.verifiedAt ? `Verified: ${m.verifiedAt.slice(0, 10)}` : ""}
                                 {m.verificationNote ? ` — Note: ${m.verificationNote}` : ""}
                               </p>
@@ -605,6 +688,34 @@ export default function BuyingCommitteePage() {
                           </div>
 
                           <div className="flex flex-wrap items-center gap-1.5">
+                            {m.status !== "archived" && (
+                              <Button
+                                variant="secondary"
+                                className="px-2.5 py-1 text-xs"
+                                disabled={busy}
+                                onClick={() => {
+                                  if (isEditing) {
+                                    setEditingMemberId(null);
+                                    setEditDraft(null);
+                                  } else {
+                                    setEditingMemberId(m.id);
+                                    setEditDraft({
+                                      responsibilities: m.responsibilities ?? "",
+                                      priorities: m.priorities ?? "",
+                                      influence: m.influence,
+                                      influenceRationale: m.influenceRationale ?? "",
+                                      lastInteractionAt: m.lastInteractionAt ? m.lastInteractionAt.slice(0, 10) : "",
+                                      sourceDate: m.sourceDate ? m.sourceDate.slice(0, 10) : "",
+                                      nextAction: m.nextAction ?? "",
+                                      evidenceIdsText: (m.evidenceIdsJson ?? []).join(", "),
+                                      verificationNote: m.verificationNote ?? "",
+                                    });
+                                  }
+                                }}
+                              >
+                                {isEditing ? "Close Edit" : "Edit Details"}
+                              </Button>
+                            )}
                             {m.status !== "confirmed" && m.status !== "archived" && (
                               <Button
                                 variant="primary"
@@ -711,6 +822,132 @@ export default function BuyingCommitteePage() {
                             </Button>
                           </div>
                         </div>
+                        {isEditing && editDraft ? (
+                          <div className="space-y-2 rounded-lg border border-[var(--line)] bg-[#fafaf8] p-3 text-xs">
+                            <div className="grid gap-2 md:grid-cols-4">
+                              <select
+                                value={editDraft.influence}
+                                onChange={(e) =>
+                                  setEditDraft({ ...editDraft, influence: e.target.value as CommitteeInfluenceLevel })
+                                }
+                                className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                              >
+                                <option value="unknown">Influence: Unknown</option>
+                                <option value="high">Influence: High</option>
+                                <option value="medium">Influence: Medium</option>
+                                <option value="low">Influence: Low</option>
+                              </select>
+                              <input
+                                type="text"
+                                value={editDraft.responsibilities}
+                                onChange={(e) => setEditDraft({ ...editDraft, responsibilities: e.target.value })}
+                                placeholder="Responsibilities"
+                                className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                              />
+                              <input
+                                type="text"
+                                value={editDraft.priorities}
+                                onChange={(e) => setEditDraft({ ...editDraft, priorities: e.target.value })}
+                                placeholder="Priorities"
+                                className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                              />
+                              <input
+                                type="text"
+                                value={editDraft.nextAction}
+                                onChange={(e) => setEditDraft({ ...editDraft, nextAction: e.target.value })}
+                                placeholder="Next action"
+                                className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                              />
+                            </div>
+                            <div className="grid gap-2 md:grid-cols-4">
+                              <input
+                                type="text"
+                                value={editDraft.influenceRationale}
+                                onChange={(e) => setEditDraft({ ...editDraft, influenceRationale: e.target.value })}
+                                placeholder="Influence rationale"
+                                className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                              />
+                              <label className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                                <span className="shrink-0">Last interaction</span>
+                                <input
+                                  type="date"
+                                  value={editDraft.lastInteractionAt}
+                                  onChange={(e) => setEditDraft({ ...editDraft, lastInteractionAt: e.target.value })}
+                                  className="h-8 w-full rounded border border-[var(--line)] bg-white px-2 text-xs text-[var(--foreground)]"
+                                />
+                              </label>
+                              <label className="flex items-center gap-1.5 text-[11px] text-[var(--muted)]">
+                                <span className="shrink-0">Source date</span>
+                                <input
+                                  type="date"
+                                  value={editDraft.sourceDate}
+                                  onChange={(e) => setEditDraft({ ...editDraft, sourceDate: e.target.value })}
+                                  className="h-8 w-full rounded border border-[var(--line)] bg-white px-2 text-xs text-[var(--foreground)]"
+                                />
+                              </label>
+                              <input
+                                type="text"
+                                value={editDraft.evidenceIdsText}
+                                onChange={(e) => setEditDraft({ ...editDraft, evidenceIdsText: e.target.value })}
+                                placeholder="Evidence IDs (comma-separated)"
+                                className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                              />
+                            </div>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <input
+                                type="text"
+                                value={editDraft.verificationNote}
+                                onChange={(e) => setEditDraft({ ...editDraft, verificationNote: e.target.value })}
+                                placeholder="Verification note (optional)"
+                                className="h-8 min-w-[240px] flex-1 rounded border border-[var(--line)] bg-white px-2 text-xs"
+                              />
+                              <div className="flex items-center gap-2">
+                                <Button
+                                  variant="secondary"
+                                  className="px-2.5 py-1 text-xs"
+                                  onClick={() => {
+                                    setEditingMemberId(null);
+                                    setEditDraft(null);
+                                  }}
+                                >
+                                  Cancel
+                                </Button>
+                                <Button
+                                  variant="primary"
+                                  className="px-2.5 py-1 text-xs"
+                                  disabled={busy}
+                                  onClick={() => {
+                                    void handlePatch(
+                                      {
+                                        updateMember: {
+                                          memberId: m.id,
+                                          responsibilities: editDraft.responsibilities.trim() || null,
+                                          priorities: editDraft.priorities.trim() || null,
+                                          influence: editDraft.influence,
+                                          influenceRationale: editDraft.influenceRationale.trim() || null,
+                                          lastInteractionAt: editDraft.lastInteractionAt || null,
+                                          sourceDate: editDraft.sourceDate || null,
+                                          nextAction: editDraft.nextAction.trim() || null,
+                                          evidenceIdsJson: editDraft.evidenceIdsText
+                                            .split(",")
+                                            .map((s) => s.trim())
+                                            .filter(Boolean),
+                                          verificationNote: editDraft.verificationNote.trim() || null,
+                                        },
+                                      },
+                                      `Updated details for ${m.personName}.`,
+                                    );
+                                    setEditingMemberId(null);
+                                    setEditDraft(null);
+                                  }}
+                                >
+                                  Save Details
+                                </Button>
+                              </div>
+                            </div>
+                          </div>
+                        ) : null}
+                      </div>
                       );
                     })}
                   </div>
@@ -767,11 +1004,16 @@ export default function BuyingCommitteePage() {
                       className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
                     >
                       <option value="">From stakeholder…</option>
-                      {data.members.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.personName}
-                        </option>
-                      ))}
+                      {data.members
+                        .filter((m) => m.status !== "archived" && m.status !== "rejected")
+                        .map((m) => {
+                          const roleLabel = data.roles.find((r) => r.roleKey === m.roleKey)?.roleLabel ?? m.roleKey;
+                          return (
+                            <option key={m.id} value={m.id}>
+                              {m.personName} ({roleLabel})
+                            </option>
+                          );
+                        })}
                     </select>
                     <select
                       value={relKind}
@@ -788,11 +1030,16 @@ export default function BuyingCommitteePage() {
                       className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
                     >
                       <option value="">To stakeholder…</option>
-                      {data.members.map((m) => (
-                        <option key={m.id} value={m.id}>
-                          {m.personName}
-                        </option>
-                      ))}
+                      {data.members
+                        .filter((m) => m.status !== "archived" && m.status !== "rejected")
+                        .map((m) => {
+                          const roleLabel = data.roles.find((r) => r.roleKey === m.roleKey)?.roleLabel ?? m.roleKey;
+                          return (
+                            <option key={m.id} value={m.id}>
+                              {m.personName} ({roleLabel})
+                            </option>
+                          );
+                        })}
                     </select>
                     <select
                       value={relConfidence}
@@ -806,12 +1053,21 @@ export default function BuyingCommitteePage() {
                       type="text"
                       value={relNote}
                       onChange={(e) => setRelNote(e.target.value)}
-                      placeholder="Evidence / note (optional)"
+                      placeholder="Note (optional)"
                       className="h-8 rounded border border-[var(--line)] bg-white px-2 text-xs"
                     />
-                    <Button type="submit" variant="secondary" className="px-3 py-1 text-xs" disabled={busy}>
-                      Add Link
-                    </Button>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="text"
+                        value={relEvidenceIds}
+                        onChange={(e) => setRelEvidenceIds(e.target.value)}
+                        placeholder="Evidence IDs (optional)"
+                        className="h-8 w-full rounded border border-[var(--line)] bg-white px-2 text-xs"
+                      />
+                      <Button type="submit" variant="secondary" className="shrink-0 px-3 py-1 text-xs" disabled={busy}>
+                        Add Link
+                      </Button>
+                    </div>
                   </form>
                 )}
 

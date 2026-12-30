@@ -8,6 +8,7 @@ import {
   CheckCircle2,
   ExternalLink,
   FileText,
+  Info,
   Mail,
   RefreshCw,
   Save,
@@ -40,6 +41,39 @@ import {
   type PlanClaim,
 } from "@/lib/api/opportunityPlans";
 
+function toStringArray(val: unknown): string[] {
+  if (Array.isArray(val)) return val.filter((v): v is string => typeof v === "string");
+  if (typeof val === "string") return val.split(",").map((s) => s.trim()).filter(Boolean);
+  return [];
+}
+
+function normalizePlanSections(raw: OpportunityPlanSections): OpportunityPlanSections {
+  return {
+    ...raw,
+    whyNow: {
+      ...raw.whyNow,
+      contraryEvidence: toStringArray(raw.whyNow?.contraryEvidence),
+      claims: Array.isArray(raw.whyNow?.claims) ? raw.whyNow.claims : [],
+    },
+    whoToApproach: {
+      ...raw.whoToApproach,
+      missingRoles: Array.isArray(raw.whoToApproach?.missingRoles) ? raw.whoToApproach.missingRoles : [],
+      claims: Array.isArray(raw.whoToApproach?.claims) ? raw.whoToApproach.claims : [],
+    },
+    whatToOffer: {
+      ...raw.whatToOffer,
+      collateralCited: toStringArray(raw.whatToOffer?.collateralCited),
+      caseStudies: toStringArray(raw.whatToOffer?.caseStudies),
+      claims: Array.isArray(raw.whatToOffer?.claims) ? raw.whatToOffer.claims : [],
+    },
+    conversation: {
+      ...raw.conversation,
+      discoveryQuestions: toStringArray(raw.conversation?.discoveryQuestions),
+    },
+    plan30Day: Array.isArray(raw.plan30Day) ? raw.plan30Day : [],
+  };
+}
+
 export default function OpportunityPlanPage() {
   const searchParams = useSearchParams();
   const opportunityId = searchParams.get("opportunityId") ?? "";
@@ -50,6 +84,7 @@ export default function OpportunityPlanPage() {
   const [members, setMembers] = useState<MembershipRow[]>([]);
   const [sections, setSections] = useState<OpportunityPlanSections | null>(null);
   const [selectedActions, setSelectedActions] = useState<Set<string>>(() => new Set());
+  const [restoreRevId, setRestoreRevId] = useState("");
   const [instruction, setInstruction] = useState("");
   const [regenModalOpen, setRegenModalOpen] = useState(false);
   const [preserveEdits, setPreserveEdits] = useState(true);
@@ -72,7 +107,7 @@ export default function OpportunityPlanPage() {
       setEstimate(estRes);
       setMembers(memRes.memberships ?? []);
       if (planRes.currentRevision) {
-        const nextSections = planRes.currentRevision.sectionsJson;
+        const nextSections = normalizePlanSections(planRes.currentRevision.sectionsJson);
         setSections(nextSections);
         setSelectedActions(new Set(nextSections.plan30Day.map((a) => a.actionKey)));
       }
@@ -107,7 +142,7 @@ export default function OpportunityPlanPage() {
       });
       setData(res);
       if (res.currentRevision) {
-        const nextSections = res.currentRevision.sectionsJson;
+        const nextSections = normalizePlanSections(res.currentRevision.sectionsJson);
         setSections(nextSections);
         setSelectedActions(new Set(nextSections.plan30Day.map((a) => a.actionKey)));
       }
@@ -129,7 +164,7 @@ export default function OpportunityPlanPage() {
       const res = await createManualOpportunityPlan(workspaceId, opportunityId);
       setData(res);
       if (res.currentRevision) {
-        const nextSections = res.currentRevision.sectionsJson;
+        const nextSections = normalizePlanSections(res.currentRevision.sectionsJson);
         setSections(nextSections);
         setSelectedActions(new Set(nextSections.plan30Day.map((a) => a.actionKey)));
       }
@@ -150,10 +185,11 @@ export default function OpportunityPlanPage() {
       const res = await restoreOpportunityPlanRevision(workspaceId, data.plan.id, revisionId);
       setData(res);
       if (res.currentRevision) {
-        const nextSections = res.currentRevision.sectionsJson;
+        const nextSections = normalizePlanSections(res.currentRevision.sectionsJson);
         setSections(nextSections);
         setSelectedActions(new Set(nextSections.plan30Day.map((a) => a.actionKey)));
       }
+      setRestoreRevId("");
       setNotice("Restored selected revision.");
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not restore revision");
@@ -263,6 +299,20 @@ export default function OpportunityPlanPage() {
 
         {error && <ErrorState message={error} />}
 
+        <div className="rounded-[12px] border border-[var(--line)] bg-[var(--soft)] px-4 py-3 text-xs text-[var(--muted)]">
+          <div className="flex items-start gap-2.5">
+            <Info size={16} className="mt-0.5 shrink-0 text-[var(--brand-active)]" aria-hidden />
+            <div className="space-y-1">
+              <p className="font-semibold text-[var(--foreground)]">How AI Sales Strategist is used</p>
+              <p>
+                Turn an accepted opportunity into an editable, source-backed 30-day engagement plan with discovery
+                questions and dated actions. Review claim-to-source links and approve selected actions into follow-up
+                tasks or <strong>Outreach</strong> drafts without sending messages automatically.
+              </p>
+            </div>
+          </div>
+        </div>
+
         {wsLoading || loading ? (
           <LoadingState label="Loading sales strategist..." />
         ) : !data ? null : (
@@ -342,23 +392,33 @@ export default function OpportunityPlanPage() {
                       {formatDate(data.plan.updatedAt)}
                     </span>
                     {data.revisions.length > 1 ? (
-                      <select
-                        value=""
-                        onChange={(e) => {
-                          if (e.target.value) void handleRestoreRevision(e.target.value);
-                        }}
-                        className="h-7 rounded border border-[var(--line)] bg-white px-2 text-xs text-[var(--foreground)]"
-                        aria-label="Restore previous revision"
-                      >
-                        <option value="">Restore revision…</option>
-                        {data.revisions
-                          .filter((r) => r.id !== data.currentRevision?.id)
-                          .map((r) => (
-                            <option key={r.id} value={r.id}>
-                              Rev {r.revisionNumber} ({r.model}) · {formatDate(r.createdAt)}
-                            </option>
-                          ))}
-                      </select>
+                      <div className="flex items-center gap-1.5">
+                        <select
+                          value={restoreRevId}
+                          onChange={(e) => setRestoreRevId(e.target.value)}
+                          className="h-7 rounded border border-[var(--line)] bg-white px-2 text-xs text-[var(--foreground)]"
+                          aria-label="Restore previous revision"
+                        >
+                          <option value="">Select revision…</option>
+                          {data.revisions
+                            .filter((r) => r.id !== data.currentRevision?.id)
+                            .map((r) => (
+                              <option key={r.id} value={r.id}>
+                                Rev {r.revisionNumber} ({r.model}) · {formatDate(r.createdAt)}
+                              </option>
+                            ))}
+                        </select>
+                        <Button
+                          variant="secondary"
+                          className="h-7 px-2.5 py-0 text-xs"
+                          disabled={busy || !restoreRevId}
+                          onClick={() => {
+                            if (restoreRevId) void handleRestoreRevision(restoreRevId);
+                          }}
+                        >
+                          Restore
+                        </Button>
+                      </div>
                     ) : null}
                   </div>
                   <div className="flex flex-wrap items-center gap-2">
@@ -557,7 +617,7 @@ export default function OpportunityPlanPage() {
                       Approved Collateral Cited (comma-separated)
                       <input
                         type="text"
-                        value={sections.whatToOffer.collateralCited.join(", ")}
+                        value={toStringArray(sections.whatToOffer.collateralCited).join(", ")}
                         onChange={(e) =>
                           setSections({
                             ...sections,
@@ -578,7 +638,7 @@ export default function OpportunityPlanPage() {
                       Approved Case Studies (comma-separated, leave blank if none)
                       <input
                         type="text"
-                        value={sections.whatToOffer.caseStudies.join(", ")}
+                        value={toStringArray(sections.whatToOffer.caseStudies).join(", ")}
                         onChange={(e) =>
                           setSections({
                             ...sections,
@@ -843,7 +903,7 @@ export default function OpportunityPlanPage() {
                 checked={preserveEdits}
                 onChange={(e) => setPreserveEdits(e.target.checked)}
               />
-              Preserve my edited conversation guide &amp; 30-day actions
+              Preserve my edited plan sections
             </label>
             <input
               type="text"

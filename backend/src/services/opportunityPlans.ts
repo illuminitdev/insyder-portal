@@ -1083,11 +1083,41 @@ export async function generateOpportunityPlan(
         .limit(5);
       nextRevNum = (prevRevs[0]?.revisionNumber ?? 0) + 1;
 
-      // Preserve user edits on the active revision if requested (§03.2)
+      // Preserve user edits across sections on the active revision if requested (§03.2)
       const currentRev = prevRevs.find((r) => r.id === existing.currentRevisionId) ?? prevRevs[0];
       if (input.preserveUserEdits && currentRev?.userEdited) {
-        sections.conversation = currentRev.sectionsJson.conversation;
-        sections.plan30Day = currentRev.sectionsJson.plan30Day;
+        const prevSec = currentRev.sectionsJson;
+        const activeEvIds = new Set(ctx.activeEvidence.map((e) => e.id));
+        const filterActiveClaims = (claims: PlanClaim[], fallbackClaims: PlanClaim[]) => {
+          const valid = claims
+            .map((c) => ({ ...c, evidenceIds: c.evidenceIds.filter((id) => activeEvIds.has(id)) }))
+            .filter((c) => c.evidenceIds.length > 0 || c.text.trim().length > 0);
+          return valid.length > 0 ? valid : fallbackClaims;
+        };
+        sections.whyNow = {
+          ...sections.whyNow,
+          summary: prevSec.whyNow.summary,
+          claims: filterActiveClaims(prevSec.whyNow.claims, sections.whyNow.claims),
+        };
+        sections.whoToApproach = {
+          ...sections.whoToApproach,
+          recommendedRole: prevSec.whoToApproach.recommendedRole,
+          rationale: prevSec.whoToApproach.rationale,
+          contactId: prevSec.whoToApproach.contactId,
+          contactName: prevSec.whoToApproach.contactName,
+          claims: filterActiveClaims(prevSec.whoToApproach.claims, sections.whoToApproach.claims),
+        };
+        sections.whatToOffer = {
+          ...sections.whatToOffer,
+          productName: prevSec.whatToOffer.productName,
+          likelyObjection: prevSec.whatToOffer.likelyObjection,
+          response: prevSec.whatToOffer.response,
+          collateralCited: prevSec.whatToOffer.collateralCited,
+          caseStudies: prevSec.whatToOffer.caseStudies,
+          claims: filterActiveClaims(prevSec.whatToOffer.claims, sections.whatToOffer.claims),
+        };
+        sections.conversation = prevSec.conversation;
+        sections.plan30Day = prevSec.plan30Day;
       }
     } else {
       await db.insert(opportunityPlans).values({
@@ -1107,13 +1137,15 @@ export async function generateOpportunityPlan(
       });
     }
 
+    const actualUnitCost = model === "exa-answer" ? 1 : 0;
+
     await db.insert(opportunityPlanRevisions).values({
       id: revId,
       planId,
       revisionNumber: nextRevNum,
       model,
       promptVersion: PROMPT_VERSION,
-      unitCost: 1,
+      unitCost: actualUnitCost,
       sectionsJson: sections,
       userEdited: false,
       createdBy: actorId,
@@ -1134,7 +1166,7 @@ export async function generateOpportunityPlan(
         .where(eq(opportunityPlans.id, planId));
     }
 
-    await reconcileUsage(ctx.opp.tenantId, 1, 1);
+    await reconcileUsage(ctx.opp.tenantId, 1, actualUnitCost);
     return getOpportunityPlan(workspaceId, opportunityId);
   } catch (err) {
     await refundResearchBudget(ctx.opp.tenantId, 1).catch(() => undefined);
@@ -1328,12 +1360,33 @@ export async function openDraftFromOpportunityPlan(workspaceId: string, planId: 
   const draftId = newId("drf");
   const now = new Date();
 
+  let safeContactId: string | null = sections.whoToApproach.contactId ?? null;
+  if (safeContactId) {
+    const [contactRow] = await db
+      .select({ id: contacts.id, name: contacts.name, email: contacts.email })
+      .from(contacts)
+      .where(and(eq(contacts.id, safeContactId), eq(contacts.workspaceId, workspaceId)))
+      .limit(1);
+    if (!contactRow) {
+      safeContactId = null;
+    } else {
+      const suppressionRows = await db
+        .select({ addressOrDomain: suppressions.addressOrDomain, expiresAt: suppressions.expiresAt })
+        .from(suppressions)
+        .where(eq(suppressions.workspaceId, workspaceId));
+      const { allowed } = filterSuppressedContacts([contactRow], suppressionRows);
+      if (allowed.length === 0) {
+        safeContactId = null;
+      }
+    }
+  }
+
   await db.insert(drafts).values({
     id: draftId,
     tenantId: plan.tenantId,
     workspaceId,
     accountId: plan.accountId,
-    contactId: sections.whoToApproach.contactId ?? null,
+    contactId: safeContactId,
     channel: "email",
     subject: `Quick question on ${sections.whatToOffer.productName}`,
     body: `${sections.conversation.opening}\n\n${sections.conversation.nextStep}`,

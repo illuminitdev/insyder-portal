@@ -71,6 +71,7 @@ export async function predictiveOpportunityRoutes(app: FastifyInstance) {
         playbook: z
           .object({
             offerId: z.string().trim().optional(),
+            marketId: z.string().trim().nullable().optional(),
             playbookId: z.string().trim().optional(),
             primaryEventType: z.string().trim().optional(),
             supportingEventTypes: z.array(z.string().trim()).optional(),

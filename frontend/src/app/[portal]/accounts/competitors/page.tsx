@@ -8,6 +8,7 @@ import {
   Check,
   ExternalLink,
   History,
+  Info,
   Plus,
   Search,
   ShieldAlert,
@@ -396,6 +397,22 @@ export default function CompetitorsPage() {
 
           {error && <ErrorState message={error} />}
 
+          <div className="rounded-[12px] border border-[var(--line)] bg-[var(--soft)] px-4 py-3 text-xs text-[var(--muted)]">
+            <div className="flex items-start gap-2.5">
+              <Info size={16} className="mt-0.5 shrink-0 text-[var(--brand-active)]" aria-hidden />
+              <div className="space-y-1">
+                <p className="font-semibold text-[var(--foreground)]">
+                  How Competitor Displacement Intelligence is used
+                </p>
+                <p>
+                  Track incumbent suppliers and aliases, separate verified contract end dates from clues, and surface
+                  credible replacement openings. Filter upcoming contract windows, schedule verified renewal reminders,
+                  and add accounts to saved segments.
+                </p>
+              </div>
+            </div>
+          </div>
+
           {wsLoading || loading || !data ? (
             <LoadingState label="Loading competitor displacement intelligence..." />
           ) : (
@@ -721,6 +738,90 @@ export default function CompetitorsPage() {
                 </Card>
               )}
 
+              {/* Ambiguous Competitor Matches Queue */}
+              {(() => {
+                const ambiguousItems = data.events.flatMap((ev) =>
+                  ev.evidence
+                    .filter((item) => item.mentionKind === "ambiguous_review" && item.status !== "rejected")
+                    .map((item) => ({ ev, item })),
+                );
+                if (ambiguousItems.length === 0) return null;
+                return (
+                  <Card className="border-amber-300 bg-amber-50 p-4">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-amber-950">
+                      <AlertCircle size={14} /> Ambiguous Competitor Matches — Needs Manual Review (
+                      {ambiguousItems.length})
+                    </div>
+                    <div className="mt-2 space-y-2 text-xs">
+                      {ambiguousItems.map(({ ev, item }) => (
+                        <div
+                          key={item.id}
+                          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-white px-3 py-2"
+                        >
+                          <div className="min-w-0 flex-1 space-y-0.5">
+                            <div>
+                              <strong>{ev.accountName}</strong> · Competitor: <strong>{ev.competitorName}</strong>
+                              {item.sourceUrl ? (
+                                <>
+                                  {" "}
+                                  ·{" "}
+                                  <a
+                                    href={item.sourceUrl}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="text-[var(--brand-active)] underline"
+                                  >
+                                    {item.sourcePublisher || "Source"}
+                                  </a>
+                                </>
+                              ) : null}
+                            </div>
+                            {item.sourceExcerpt ? (
+                              <p className="line-clamp-2 text-[11px] text-[var(--muted)]">{item.sourceExcerpt}</p>
+                            ) : null}
+                          </div>
+                          <div className="flex items-center gap-1.5">
+                            <Button
+                              variant="secondary"
+                              className="px-2.5 py-1 text-xs"
+                              disabled={busy}
+                              onClick={() =>
+                                void handleUpdateRecord(
+                                  item.id,
+                                  item.version,
+                                  { mentionKind: "news" },
+                                  `Approved ${ev.competitorName} match for ${ev.accountName}.`,
+                                )
+                              }
+                            >
+                              <Check size={12} /> Approve Match
+                            </Button>
+                            <Button
+                              variant="secondary"
+                              className="px-2.5 py-1 text-xs"
+                              disabled={busy}
+                              onClick={() =>
+                                void handleUpdateRecord(
+                                  item.id,
+                                  item.version,
+                                  {
+                                    status: "rejected",
+                                    rejectionReason: "Ambiguous competitor name match",
+                                  },
+                                  `Rejected ambiguous match for ${ev.accountName}.`,
+                                )
+                              }
+                            >
+                              <X size={12} /> Reject
+                            </Button>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </Card>
+                );
+              })()}
+
               {/* 3. Displacement & Renewal Radar */}
               <Card className="space-y-4 p-5">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -847,7 +948,10 @@ export default function CompetitorsPage() {
                             </div>
 
                             <div className="flex flex-wrap items-center gap-1.5">
-                              {ev.status !== "confirmed_use" && ev.status !== "historical_use" && (
+                              {ev.status !== "confirmed_use" &&
+                                ev.status !== "historical_use" &&
+                                ((ev.evidenceType !== "migration_vacancy" && ev.evidenceType !== "supplier_mention") ||
+                                  ev.evidence.some((item) => item.evidenceType === "contract_award")) && (
                                 <Button
                                   variant="primary"
                                   className="px-2.5 py-1 text-xs"

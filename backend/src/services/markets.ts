@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import { Exa } from "exa-js";
 import { getEnv, isExaConfigured } from "../config/env.js";
 import { getDb } from "../db/client.js";
@@ -21,7 +21,6 @@ import { conflict, notFound, unprocessable } from "../utils/errors.js";
 import { newId } from "../utils/ids.js";
 import { companyDomain, normalizeCountry, normalizeWebsite } from "../utils/normalize.js";
 import { reconcileUsage, refundResearchBudget, reserveResearchBudget } from "./budget.js";
-import { persistNormalizedEvidence } from "./evidence.js";
 import { createMonitorFromAccounts } from "./monitors.js";
 import { activeSuppressionSet } from "./suppressions.js";
 import { getBoss, JOB_MARKET_CREATE, wakeWorkers } from "../jobs/queue.js";
@@ -36,7 +35,14 @@ export type CsvImportRowInput = {
 };
 
 export type CsvPreviewResult = {
-  additions: Array<{ company: string; domain: string | null; country: string | null; existingAccountId: string | null }>;
+  additions: Array<{
+    company: string;
+    domain: string | null;
+    country: string | null;
+    industry: string | null;
+    sizeBand: string | null;
+    existingAccountId: string | null;
+  }>;
   duplicates: Array<{ company: string; domain: string | null; reason: string }>;
   exclusions: Array<{ company: string; domain: string | null; reason: string }>;
   rowErrors: Array<{ row: number; company: string; message: string }>;
@@ -253,12 +259,14 @@ export async function previewCsvImport(workspaceId: string, rows: CsvImportRowIn
       name: accounts.name,
       domain: accounts.domain,
       country: accounts.country,
+      industry: accounts.industry,
+      sizeBand: accounts.sizeBand,
       customerStatus: accounts.customerStatus,
       archivedAt: accounts.archivedAt,
       deletedAt: accounts.deletedAt,
     })
     .from(accounts)
-    .where(eq(accounts.workspaceId, workspaceId));
+    .where(and(eq(accounts.workspaceId, workspaceId), isNull(accounts.mergedIntoId)));
 
   const byId = new Map(existing.map((a) => [a.id, a]));
   const byDomain = new Map(existing.filter((a) => a.domain).map((a) => [a.domain!.toLowerCase(), a]));
@@ -283,6 +291,8 @@ export async function previewCsvImport(workspaceId: string, rows: CsvImportRowIn
     }
 
     const dom = companyDomain(raw.domain ?? null);
+    const industry = (raw.industry ?? "").trim() || null;
+    const sizeBand = (raw.sizeBand ?? "").trim() || null;
     let country: string | null = null;
     if (raw.country && raw.country.trim()) {
       country = normalizeCountry(raw.country.trim());
@@ -344,6 +354,8 @@ export async function previewCsvImport(workspaceId: string, rows: CsvImportRowIn
       company: resolvedCompany,
       domain: dom ?? matched?.domain ?? null,
       country: country ?? matched?.country ?? null,
+      industry: industry ?? matched?.industry ?? null,
+      sizeBand: sizeBand ?? matched?.sizeBand ?? null,
       existingAccountId: matched?.id ?? null,
     });
   });
@@ -433,7 +445,10 @@ export type MarketCreationJobData = {
   approvedSubsidiaries?: CsvImportRowInput[];
 };
 
-export async function executeMarketCreation(input: MarketCreationJobData) {
+export async function executeMarketCreation(
+  input: MarketCreationJobData,
+  meta?: { retryCount?: number; retryLimit?: number },
+) {
   const db = getDb();
   const now = new Date();
   const { tenantId, workspaceId, marketId, jobId, reviewedCriteria, reservedUnits } = input;
@@ -492,6 +507,8 @@ export async function executeMarketCreation(input: MarketCreationJobData) {
             name: row.company,
             domain: row.domain,
             country: row.country,
+            industry: row.industry,
+            sizeBand: row.sizeBand,
             source: "import",
             customerStatus: "prospect",
             createdAt: now,
@@ -647,17 +664,20 @@ export async function executeMarketCreation(input: MarketCreationJobData) {
 
     return { marketId, jobId, status: "complete" as const };
   } catch (err) {
-    await refundResearchBudget(tenantId, reservedUnits);
-    await db
-      .update(researchRuns)
-      .set({
-        status: "failed",
-        budgetActual: 0,
-        errorMessage: err instanceof Error ? err.message : "Market discovery failed",
-        completedAt: new Date(),
-      })
-      .where(eq(researchRuns.id, jobId))
-      .catch(() => undefined);
+    const willRetry = (meta?.retryCount ?? 0) < (meta?.retryLimit ?? 0);
+    if (!willRetry) {
+      await refundResearchBudget(tenantId, reservedUnits);
+      await db
+        .update(researchRuns)
+        .set({
+          status: "failed",
+          budgetActual: 0,
+          errorMessage: err instanceof Error ? err.message : "Market discovery failed",
+          completedAt: new Date(),
+        })
+        .where(eq(researchRuns.id, jobId))
+        .catch(() => undefined);
+    }
     throw err;
   }
 }
@@ -740,7 +760,11 @@ export async function createMarket(input: {
   if (!process.env.VITEST) {
     try {
       const boss = await getBoss();
-      await boss.send(JOB_MARKET_CREATE, jobData, { singletonKey: jobId });
+      await boss.send(JOB_MARKET_CREATE, jobData, {
+        singletonKey: jobId,
+        retryLimit: 3,
+        retryBackoff: true,
+      });
       wakeWorkers();
       return { marketId, jobId, status: "queued" as const };
     } catch {
@@ -923,7 +947,7 @@ export async function listMarkets(workspaceId: string) {
 export async function getMarketAccounts(
   workspaceId: string,
   marketId: string,
-  opts: { filters?: MarketFilterState; page?: number; pageSize?: number } = {},
+  opts: { filters?: MarketFilterState; page?: number; pageSize?: number; accountScopeFilter?: SQL } = {},
 ) {
   const db = getDb();
   const [market] = await db
@@ -946,6 +970,7 @@ export async function getMarketAccounts(
         eq(marketAccounts.workspaceId, workspaceId),
         isNull(accounts.archivedAt),
         isNull(accounts.deletedAt),
+        ...(opts.accountScopeFilter ? [opts.accountScopeFilter] : []),
       ),
     );
 
@@ -1199,169 +1224,6 @@ export async function sendMarketAccountsToMonitor(input: {
     monitoredCount: eligibleIds.length,
     excludedCount: input.accountIds.length - eligibleIds.length,
   };
-}
-
-/**
- * Promotes selected Market Map accounts into Accounts and runs Exa signal research
- * directly from Market Map (creating sources + classified evidence).
- */
-export async function researchMarketAccounts(input: {
-  tenantId: string;
-  workspaceId: string;
-  marketId: string;
-  userId: string;
-  accountIds: string[];
-}) {
-  const db = getDb();
-  const [market] = await db
-    .select()
-    .from(markets)
-    .where(and(eq(markets.id, input.marketId), eq(markets.workspaceId, input.workspaceId)))
-    .limit(1);
-  if (!market) throw notFound("Market not found");
-
-  const rows = await db
-    .select({ acc: accounts, ma: marketAccounts })
-    .from(marketAccounts)
-    .innerJoin(accounts, eq(marketAccounts.accountId, accounts.id))
-    .where(
-      and(
-        eq(marketAccounts.marketId, input.marketId),
-        eq(marketAccounts.workspaceId, input.workspaceId),
-        inArray(accounts.id, input.accountIds),
-      ),
-    );
-
-  const eligible = rows.filter(
-    (r) =>
-      r.acc.customerStatus === "prospect" &&
-      r.ma.status === "eligible" &&
-      !r.acc.archivedAt &&
-      !r.acc.deletedAt,
-  );
-  if (eligible.length === 0) {
-    throw unprocessable("No eligible prospect accounts selected (customers and blocked accounts are excluded).");
-  }
-
-  const targetAccounts = eligible.slice(0, 10);
-  const targetIds = targetAccounts.map((r) => r.acc.id);
-  const reservedUnits = 1;
-  await reserveResearchBudget(input.tenantId, reservedUnits);
-
-  const jobId = newId();
-  const now = new Date();
-  await db.insert(researchRuns).values({
-    id: jobId,
-    tenantId: input.tenantId,
-    workspaceId: input.workspaceId,
-    status: "running",
-    query: `market_research:${market.name}`,
-    mode: "account",
-    budgetReserved: reservedUnits,
-    progressPct: 10,
-    createdBy: input.userId,
-    startedAt: now,
-  });
-
-  try {
-    // Promote market_map accounts into Accounts
-    await db
-      .update(accounts)
-      .set({ source: "discovery", researchState: "researching", updatedAt: now })
-      .where(and(inArray(accounts.id, targetIds)));
-
-    let evidenceCreated = 0;
-    if (isExaConfigured()) {
-      const exa = new Exa(getEnv().EXA_API_KEY.trim());
-      const since = new Date(Date.now() - 90 * 86_400_000).toISOString();
-
-      for (const { acc } of targetAccounts) {
-        try {
-          const query = `"${acc.name}" ${acc.domain ?? ""} expansion OR facility OR hiring OR network OR contract`.trim();
-          const res = await exa.searchAndContents(query, {
-            numResults: 4,
-            startPublishedDate: since,
-            text: { maxCharacters: 600 },
-          });
-
-          const items = (res.results ?? [])
-            .map((r) => {
-              const url = (r.url ?? "").trim();
-              const title = (r.title ?? "").trim();
-              const excerpt = ((r as { text?: string }).text ?? "").replace(/\s+/g, " ").trim().slice(0, 500);
-              if (!url || !title) return null;
-              let publisher = "Web";
-              try {
-                publisher = new URL(url).hostname.replace(/^www\./i, "");
-              } catch {
-                // fallback
-              }
-              return {
-                canonicalUrl: url,
-                publisher,
-                title,
-                excerpt: excerpt || title,
-                eventDate: (r as { publishedDate?: string }).publishedDate ?? null,
-                country: acc.country ?? null,
-                matchRationale: `Market Map signal research for ${acc.name}`,
-                signalKind: "web_signal",
-              };
-            })
-            .filter((x): x is NonNullable<typeof x> => Boolean(x));
-
-          if (items.length > 0) {
-            const persisted = await persistNormalizedEvidence({
-              tenantId: input.tenantId,
-              workspaceId: input.workspaceId,
-              accountId: acc.id,
-              researchRunId: jobId,
-              items,
-            });
-            evidenceCreated += persisted.created;
-          }
-        } catch {
-          // continue other selected accounts
-        }
-      }
-    }
-
-    await db
-      .update(accounts)
-      .set({ researchState: "researched", updatedAt: new Date() })
-      .where(inArray(accounts.id, targetIds));
-
-    await reconcileUsage(input.tenantId, reservedUnits, 1);
-    await db
-      .update(researchRuns)
-      .set({
-        status: "completed",
-        progressPct: 100,
-        budgetActual: 1,
-        resultJson: JSON.stringify({ researchedCount: targetAccounts.length, evidenceCreated }),
-        completedAt: new Date(),
-      })
-      .where(eq(researchRuns.id, jobId));
-
-    return {
-      jobId,
-      researchedCount: targetAccounts.length,
-      evidenceCreated,
-      excludedCount: input.accountIds.length - eligible.length,
-    };
-  } catch (err) {
-    await refundResearchBudget(input.tenantId, reservedUnits);
-    await db
-      .update(researchRuns)
-      .set({
-        status: "failed",
-        budgetActual: 0,
-        errorMessage: err instanceof Error ? err.message : "Research failed",
-        completedAt: new Date(),
-      })
-      .where(eq(researchRuns.id, jobId))
-      .catch(() => undefined);
-    throw err;
-  }
 }
 
 /**

@@ -8,7 +8,12 @@ export type SupplierEvidenceType =
   | "replacement_notice";
 export type SupplierDateType = "end_date" | "confirmed_renewal" | "unknown";
 export type SupplierDateConfidence = "verified" | "estimated" | "disputed" | "unknown";
-export type SupplierMentionKind = "customer_reference" | "comparison" | "reseller" | "news";
+export type SupplierMentionKind =
+  | "customer_reference"
+  | "comparison"
+  | "reseller"
+  | "news"
+  | "ambiguous_review";
 
 export type CompetitorItem = {
   id: string;
