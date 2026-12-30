@@ -63,6 +63,7 @@ const roleCaps: Record<MembershipRole, readonly Capability[]> = {
   ],
   sales_reviewer: [
     "view_accounts",
+    "discover",
     "review_evidence",
     "qualify",
     "accept",

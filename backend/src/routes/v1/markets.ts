@@ -1,7 +1,7 @@
 import type { FastifyInstance, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { authenticateRequired } from "../../middleware/authenticate.js";
-import { loadMembership, requireCap } from "../../middleware/requireMembership.js";
+import { accountScope, loadMembership, requireCap } from "../../middleware/requireMembership.js";
 import {
   createMarket,
   deleteMarket,
@@ -9,7 +9,6 @@ import {
   listMarkets,
   previewCsvImport,
   previewMarket,
-  researchMarketAccounts,
   resolveMarketSubsidiary,
   sendMarketAccountsToMonitor,
   updateMarket,
@@ -167,15 +166,16 @@ export async function marketRoutes(app: FastifyInstance) {
   });
 
   app.get("/v1/markets/:id/accounts", { preHandler: authenticateRequired }, async (req) => {
-    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
-    const q = z
-      .object({
+    const { id } = parseField(z.object({ id: z.string().min(1) }), req.params);
+    const q = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         page: z.coerce.number().int().min(1).optional(),
         pageSize: z.coerce.number().int().min(1).max(100).optional(),
         filters: z.string().optional(),
-      })
-      .parse(req.query ?? {});
+      }),
+      req.query ?? {},
+    );
 
     const wsId = resolveWorkspaceId(req, q.workspaceId);
     const m = await loadMembership(req, wsId);
@@ -195,13 +195,14 @@ export async function marketRoutes(app: FastifyInstance) {
       filters,
       page: q.page,
       pageSize: q.pageSize,
+      accountScopeFilter: accountScope(m),
     });
   });
 
-  app.patch("/v1/markets/:id", { preHandler: authenticateRequired }, async (req) => {
-    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
-    const body = z
-      .object({
+  app.patch("/v1/markets/:id", { preHandler: authenticateRequired }, async (req, reply) => {
+    const { id } = parseField(z.object({ id: z.string().min(1) }), req.params);
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         version: z.coerce.number().int().min(1),
         name: z.string().trim().min(1).max(160).optional(),
@@ -210,32 +211,55 @@ export async function marketRoutes(app: FastifyInstance) {
         annualContractMax: z.number().int().min(0).nullable().optional(),
         currency: z.string().trim().min(1).max(10).optional(),
         refreshSchedule: z.enum(["manual", "daily", "weekly"]).optional(),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
     requireCap(m, "discover");
 
-    return updateMarket(wsId, id, body);
+    const idempotencyKey =
+      typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    const out = await runIdempotent({
+      workspaceId: wsId,
+      routeKey: `PATCH /v1/markets/${id}`,
+      idempotencyKey,
+      payload: body,
+      execute: async () => ({ statusCode: 200, body: await updateMarket(wsId, id, body) }),
+    });
+    reply.status(out.statusCode);
+    return out.body;
   });
 
-  app.delete("/v1/markets/:id", { preHandler: authenticateRequired }, async (req) => {
-    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
+  app.delete("/v1/markets/:id", { preHandler: authenticateRequired }, async (req, reply) => {
+    const { id } = parseField(z.object({ id: z.string().min(1) }), req.params);
     const wsId = resolveWorkspaceId(req);
     const m = await loadMembership(req, wsId);
     requireCap(m, "discover");
-    return deleteMarket(wsId, id);
+
+    const idempotencyKey =
+      typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    const out = await runIdempotent({
+      workspaceId: wsId,
+      routeKey: `DELETE /v1/markets/${id}`,
+      idempotencyKey,
+      payload: { marketId: id },
+      execute: async () => ({ statusCode: 200, body: await deleteMarket(wsId, id) }),
+    });
+    reply.status(out.statusCode);
+    return out.body;
   });
 
   app.post("/v1/markets/:id/monitor", { preHandler: authenticateRequired }, async (req, reply) => {
-    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
-    const body = z
-      .object({
+    const { id } = parseField(z.object({ id: z.string().min(1) }), req.params);
+    const body = parseField(
+      z.object({
         workspaceId: z.string().trim().optional(),
         accountIds: z.array(z.string().min(1)).min(1),
-      })
-      .parse(req.body ?? {});
+      }),
+      req.body ?? {},
+    );
 
     const wsId = resolveWorkspaceId(req, body.workspaceId);
     const m = await loadMembership(req, wsId);
@@ -262,45 +286,11 @@ export async function marketRoutes(app: FastifyInstance) {
     return out.body;
   });
 
-  app.post("/v1/markets/:id/research", { preHandler: authenticateRequired }, async (req, reply) => {
-    const { id } = z.object({ id: z.string().min(1) }).parse(req.params);
-    const body = z
-      .object({
-        workspaceId: z.string().trim().optional(),
-        accountIds: z.array(z.string().min(1)).min(1),
-      })
-      .parse(req.body ?? {});
-
-    const wsId = resolveWorkspaceId(req, body.workspaceId);
-    const m = await loadMembership(req, wsId);
-    requireCap(m, "discover");
-
-    const idempotencyKey =
-      typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
-    const out = await runIdempotent({
-      workspaceId: wsId,
-      routeKey: `POST /v1/markets/${id}/research`,
-      idempotencyKey,
-      payload: body,
-      execute: async () => ({
-        statusCode: 200,
-        body: await researchMarketAccounts({
-          tenantId: m.tenantId,
-          workspaceId: wsId,
-          marketId: id,
-          userId: m.userId,
-          accountIds: body.accountIds,
-        }),
-      }),
-    });
-    reply.status(out.statusCode);
-    return out.body;
-  });
-
-  app.post("/v1/markets/:id/subsidiaries/:accountId/resolve", { preHandler: authenticateRequired }, async (req) => {
-    const { id, accountId } = z
-      .object({ id: z.string().min(1), accountId: z.string().min(1) })
-      .parse(req.params);
+  app.post("/v1/markets/:id/subsidiaries/:accountId/resolve", { preHandler: authenticateRequired }, async (req, reply) => {
+    const { id, accountId } = parseField(
+      z.object({ id: z.string().min(1), accountId: z.string().min(1) }),
+      req.params,
+    );
     const body = parseField(
       z.object({
         workspaceId: z.string().trim().optional(),
@@ -312,11 +302,24 @@ export async function marketRoutes(app: FastifyInstance) {
     const m = await loadMembership(req, wsId);
     requireCap(m, "discover");
 
-    return resolveMarketSubsidiary({
+    const idempotencyKey =
+      typeof req.headers["idempotency-key"] === "string" ? req.headers["idempotency-key"] : undefined;
+    const out = await runIdempotent({
       workspaceId: wsId,
-      marketId: id,
-      accountId,
-      decision: body.decision,
+      routeKey: `POST /v1/markets/${id}/subsidiaries/${accountId}/resolve`,
+      idempotencyKey,
+      payload: body,
+      execute: async () => ({
+        statusCode: 200,
+        body: await resolveMarketSubsidiary({
+          workspaceId: wsId,
+          marketId: id,
+          accountId,
+          decision: body.decision,
+        }),
+      }),
     });
+    reply.status(out.statusCode);
+    return out.body;
   });
 }
