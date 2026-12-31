@@ -46,6 +46,8 @@ import {
   type MarketFilterState,
   type MarketSummary,
 } from "@/lib/api/markets";
+import { listPlaybooks, type PlaybookView } from "@/lib/api/playbooks";
+import { startBatchResearchRun } from "@/lib/api/research";
 
 function parseCsvText(raw: string): CsvImportRowInput[] {
   const lines = raw
@@ -126,6 +128,10 @@ export default function MarketIntelligenceMapPage() {
   const [approvedSubsidiaries, setApprovedSubsidiaries] = useState<Record<string, boolean>>({});
   const [creatingMarket, setCreatingMarket] = useState(false);
   const [sendingMonitor, setSendingMonitor] = useState(false);
+  const [researchingSelected, setResearchingSelected] = useState(false);
+  const [playbooks, setPlaybooks] = useState<PlaybookView[]>([]);
+  const [activePlaybookKey, setActivePlaybookKey] = useState<string>("infrastructure");
+  const [selectedPlaybookKey, setSelectedPlaybookKey] = useState<string>("");
   const [failedJob, setFailedJob] = useState<{ id: string; message: string } | null>(null);
   const [modalFailedJobId, setModalFailedJobId] = useState<string | null>(null);
   const [retryingJob, setRetryingJob] = useState(false);
@@ -133,9 +139,16 @@ export default function MarketIntelligenceMapPage() {
   const loadMarkets = useCallback(async () => {
     if (!workspaceId) return;
     try {
-      const res = await listMarkets(workspaceId);
+      const [res, pbRes] = await Promise.all([
+        listMarkets(workspaceId),
+        listPlaybooks(workspaceId).catch(() => ({ playbooks: [] as PlaybookView[], activeTemplateKey: "infrastructure" })),
+      ]);
       setMarketsList(res.markets);
       setSelectedMarketId((cur) => cur ?? res.markets[0]?.id ?? null);
+      const activePbs = pbRes.playbooks.filter((p) => !p.archived);
+      setPlaybooks(activePbs);
+      setActivePlaybookKey(pbRes.activeTemplateKey || "infrastructure");
+      setSelectedPlaybookKey((cur) => cur || pbRes.activeTemplateKey || activePbs[0]?.templateKey || "");
       setError(null);
     } catch (e) {
       setError(e instanceof Error ? e.message : "Could not load market maps");
@@ -413,12 +426,18 @@ export default function MarketIntelligenceMapPage() {
     }
   }
 
+  const selectedPlaybook = useMemo(
+    () => playbooks.find((p) => p.templateKey === selectedPlaybookKey),
+    [playbooks, selectedPlaybookKey],
+  );
+
   async function handleSendToMonitor() {
     if (!workspaceId || !marketView || selectedAccounts.size === 0) return;
+    const pbLabel = selectedPlaybook ? ` using playbook "${selectedPlaybook.name}"` : "";
     if (
       typeof window !== "undefined" &&
       !window.confirm(
-        `Send ${selectedAccounts.size} selected eligible account(s) to Monitor? Scheduled monitor checks use workspace research units.`,
+        `Send ${selectedAccounts.size} selected eligible account(s) to Monitor${pbLabel}? Scheduled monitor checks use workspace research units.`,
       )
     ) {
       return;
@@ -430,9 +449,11 @@ export default function MarketIntelligenceMapPage() {
         workspaceId,
         marketView.market.id,
         [...selectedAccounts],
+        undefined,
+        selectedPlaybook?.templateKey,
       );
       setNotice(
-        `Added ${res.monitoredCount} eligible account(s) to Monitor${
+        `Added ${res.monitoredCount} eligible account(s) to Monitor${pbLabel}${
           res.excludedCount > 0 ? ` (${res.excludedCount} customer/blocked excluded)` : ""
         }.`,
       );
@@ -441,6 +462,39 @@ export default function MarketIntelligenceMapPage() {
       setError(err instanceof Error ? err.message : "Could not send accounts to Monitor");
     } finally {
       setSendingMonitor(false);
+    }
+  }
+
+  async function handleResearchSelected() {
+    if (!workspaceId || !marketView || selectedAccounts.size === 0) return;
+    const ids = [...selectedAccounts].slice(0, 50);
+    const pbLabel = selectedPlaybook ? ` using playbook "${selectedPlaybook.name}"` : "";
+    const truncatedNote = selectedAccounts.size > 50 ? " (first 50 selected; batch limit is 50)" : "";
+    if (
+      typeof window !== "undefined" &&
+      !window.confirm(
+        `Run research on ${ids.length} selected account(s)${pbLabel}${truncatedNote}? This uses workspace research units.`,
+      )
+    ) {
+      return;
+    }
+    setResearchingSelected(true);
+    setError(null);
+    try {
+      const res = await startBatchResearchRun(workspaceId, {
+        accountIds: ids,
+        playbookVersionId: selectedPlaybook?.id,
+      });
+      setNotice(
+        `Queued research for ${res.queued.length} account(s)${pbLabel}${
+          res.skipped.length > 0 ? ` (${res.skipped.length} skipped)` : ""
+        }. Researched accounts are promoted to Accounts.`,
+      );
+      await loadMarketDetail(marketView.market.id, filters);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Could not start research for selected accounts");
+    } finally {
+      setResearchingSelected(false);
     }
   }
 
@@ -546,9 +600,11 @@ export default function MarketIntelligenceMapPage() {
             <div className="space-y-1">
               <p className="font-semibold text-[var(--foreground)]">How AI Market Intelligence Map is used</p>
               <p>
-                Map any specific product, service, or campaign independently of your main onboarding setup. Create a map
-                to see regional account coverage, filter by country, industry, or company size, and send high-fit
-                prospects straight to <strong>Monitors</strong>.
+                Map any specific product, service, or campaign independently of your main onboarding setup. Filter
+                regional coverage by country, industry, or company size, then choose a <strong>Playbook</strong> to{" "}
+                <strong>Research</strong> selected accounts or send them to <strong>Monitors</strong>—both promote
+                accounts into your <strong>Watchlist</strong>. To turn researched signals into ranked deals, run{" "}
+                <strong>Detect</strong> on the <strong>Opportunities</strong> page.
               </p>
             </div>
           </div>
@@ -924,10 +980,34 @@ export default function MarketIntelligenceMapPage() {
                   })()}
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
+                  {playbooks.length > 0 ? (
+                    <select
+                      aria-label="Playbook for research and monitor"
+                      title="Playbook used when researching or monitoring selected accounts"
+                      value={selectedPlaybookKey}
+                      onChange={(e) => setSelectedPlaybookKey(e.target.value)}
+                      className="h-8 rounded-lg border border-[var(--line)] bg-white px-2.5 text-xs text-[var(--foreground)]"
+                    >
+                      {playbooks.map((p) => (
+                        <option key={p.id} value={p.templateKey}>
+                          Playbook: {p.name}{p.templateKey === activePlaybookKey ? " (active)" : ""}
+                        </option>
+                      ))}
+                    </select>
+                  ) : null}
+                  <Button
+                    variant="secondary"
+                    className="px-3 py-1.5 text-xs"
+                    disabled={selectedAccounts.size === 0 || researchingSelected || sendingMonitor}
+                    onClick={() => void handleResearchSelected()}
+                  >
+                    <Search size={13} />
+                    {researchingSelected ? "Queueing…" : `Research ${selectedAccounts.size}`}
+                  </Button>
                   <Button
                     variant="primary"
                     className="px-3 py-1.5 text-xs"
-                    disabled={selectedAccounts.size === 0 || sendingMonitor}
+                    disabled={selectedAccounts.size === 0 || sendingMonitor || researchingSelected}
                     onClick={() => void handleSendToMonitor()}
                   >
                     <Radio size={13} />

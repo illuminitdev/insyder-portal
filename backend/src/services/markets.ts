@@ -1178,6 +1178,7 @@ export async function sendMarketAccountsToMonitor(input: {
   marketId: string;
   userId: string;
   accountIds: string[];
+  templateKey?: string;
 }) {
   const db = getDb();
   const [market] = await db
@@ -1217,6 +1218,7 @@ export async function sendMarketAccountsToMonitor(input: {
   const monitor = await createMonitorFromAccounts(input.workspaceId, input.userId, {
     accountIds: eligibleIds,
     name: `${market.name} Monitor`,
+    templateKey: input.templateKey,
   });
 
   return {

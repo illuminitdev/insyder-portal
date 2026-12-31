@@ -315,6 +315,16 @@ Admins can pause all research from **Settings → Usage**.
 
 ---
 
+## 13b. Playbooks in Market Map, Account Research, and Monitors
+
+Every account research run and account monitor uses a **Playbook** to decide which signals, countries, industries, time window, and required phrase apply:
+
+- **Find and assign** (`Discover → Find and assign`): Choose any playbook or **No playbook** (open search).
+- **Market Map** (`Discover → Market map`): Choose a **Playbook** (defaulting to the workspace's active playbook) when clicking **Research** (calls `POST /v1/workspaces/:workspaceId/research-runs/batch` with `playbookVersionId`) or **Send to Monitor** (passes `templateKey` to `createMonitorFromAccounts`). Both actions promote `market_map` accounts into the **Watchlist**.
+- **Account Detail & Monitor Accounts Modal**: Both default to the workspace's active playbook and let you override the playbook per run (`playbookVersionId`) or per account monitor (`templateKey`).
+
+---
+
 ## 14. Testing and changing it
 
 **Automated tests** use a fake Exa client, so they cost nothing and need no API key:

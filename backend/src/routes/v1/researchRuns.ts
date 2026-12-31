@@ -359,6 +359,7 @@ export async function researchRunRoutes(app: FastifyInstance) {
             .min(1, "Pick at least one account")
             .max(BATCH_MAX, `At most ${BATCH_MAX} accounts at a time`),
           budgetPerAccount: z.number().int().min(1).max(MAX_BUDGET.account).default(3),
+          playbookVersionId: z.string().trim().min(1).optional(),
         })
         .parse(req.body);
       const ids = [...new Set(body.accountIds)];
@@ -399,6 +400,7 @@ export async function researchRunRoutes(app: FastifyInstance) {
         const { filters, query, playbookVersionId } = await buildRunPlan(workspaceId, {
           mode: "account",
           query: ACCOUNT_RESEARCH_QUERY,
+          playbookVersionId: body.playbookVersionId,
           account,
         });
         await reserveResearchBudget(m.tenantId, body.budgetPerAccount);
@@ -418,7 +420,11 @@ export async function researchRunRoutes(app: FastifyInstance) {
         });
         await db
           .update(accounts)
-          .set({ researchState: "researching", updatedAt: new Date() })
+          .set({
+            researchState: "researching",
+            ...(account.source === "market_map" ? { source: "discovery" } : {}),
+            updatedAt: new Date(),
+          })
           .where(eq(accounts.id, account.id));
         await enqueueResearchRun(id);
         queued.push({ accountId: account.id, researchRunId: id });

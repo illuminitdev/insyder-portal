@@ -135,6 +135,18 @@ There are **37 tables**, grouped by area. Each area has one file in `backend/src
 | **Do-not-contact** (`suppressions.ts`) | `suppressions` | Companies, domains or emails that must never be researched or contacted |
 | **Audit** (`audit.ts`) | `audit_events` | Who did what, when, to which record |
 | **Bell** (`notifications.ts`) | `notification_reads` | When each person last read or cleared each notification group |
+| **Market Map** (`markets.ts`) | `markets`, `market_accounts`, `market_previews`, `idempotency_records` | Regional market maps, account memberships/fit, cached previews, and idempotency keys |
+| **Predictive Opportunities** (`predictiveOpportunities.ts`) | `predictive_opportunities`, `predictive_opportunity_evidence`, `predictive_opportunity_revisions`, `predictive_opportunity_activities` | Ranked opportunity detections, linked evidence, score revisions, and activity logs |
+| **Sales Strategist** (`opportunityPlans.ts`) | `opportunity_plans`, `opportunity_plan_revisions` | Editable 30-day engagement plans, discovery questions, and revision history |
+| **Buying Committee** (`buyingCommittee.ts`) | `committee_roles`, `committee_members`, `committee_relationships` | Expected decision roles, mapped stakeholders, and reporting/influence edges |
+| **Competitor Watchlist** (`competitors.ts`) | `competitors`, `competitor_aliases`, `supplier_records`, `supplier_reminders` | Incumbent competitors, aliases, contract end-date evidence, and renewal reminders |
+| **Stakeholder & Signal Briefs** (`stakeholderBriefs.ts`, `signalOpportunities.ts`) | `stakeholder_briefs`, `signal_opportunities` | AI stakeholder briefs and signal-driven opportunity records |
+| **Email & Mailboxes** (`email.ts`) | `mailboxes`, `email_messages` | Connected Gmail/Graph/IMAP mailboxes and tracked in-app email threads/replies |
+| **Support & Contact** (`support.ts`) | `support_tickets`, `support_messages` | In-app support/contact threads and password-reset requests |
+| **Billing** (`billing.ts`) | `signups` | Self-serve Stripe signup, plan, and subscription state |
+| **Demo Requests** (`demoRequests.ts`) | `demo_requests` | Public demo request submissions |
+| **Blog & Topic Discovery** (`blog.ts`) | `blog_posts`, `blog_topics`, `blog_discovery_profile`, `blog_settings`, `blog_automation_logs` | Public blog posts, AI-discovered topics, and publishing automation logs |
+| **Free Resources** (`resources.ts`) | `free_resources`, `free_resource_requests` | Gated guides/signals, cover/file keys, and lead-capture submissions |
 
 ### How the main tables connect
 

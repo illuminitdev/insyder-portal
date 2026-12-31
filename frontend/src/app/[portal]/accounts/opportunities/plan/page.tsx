@@ -305,9 +305,10 @@ export default function OpportunityPlanPage() {
             <div className="space-y-1">
               <p className="font-semibold text-[var(--foreground)]">How AI Sales Strategist is used</p>
               <p>
-                Turn an accepted opportunity into an editable, source-backed 30-day engagement plan with discovery
-                questions and dated actions. Review claim-to-source links and approve selected actions into follow-up
-                tasks or <strong>Outreach</strong> drafts without sending messages automatically.
+                Turn a detected opportunity—along with its <strong>Buying Committee</strong> roles and verified
+                evidence—into an editable, source-backed 30-day engagement plan with discovery questions and dated
+                actions. Review claim-to-source links and approve selected actions into follow-up tasks or{" "}
+                <strong>Outreach</strong> drafts without sending messages automatically.
               </p>
             </div>
           </div>

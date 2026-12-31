@@ -406,8 +406,10 @@ export default function CompetitorsPage() {
                 </p>
                 <p>
                   Track incumbent suppliers and aliases, separate verified contract end dates from clues, and surface
-                  credible replacement openings. Filter upcoming contract windows, schedule verified renewal reminders,
-                  and add accounts to saved segments.
+                  credible displacement openings. Filter upcoming contract windows, schedule verified renewal reminders,
+                  use <strong>Add to Segment</strong> to move accounts into a <strong>Market Map</strong> for
+                  research or monitoring, and run <strong>Detect</strong> on <strong>Opportunities</strong> to score
+                  those displacement signals as deals.
                 </p>
               </div>
             </div>

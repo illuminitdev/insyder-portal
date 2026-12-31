@@ -24,6 +24,7 @@ import { useSkipReview } from "@/hooks/useSkipReview";
 import { deleteAccount, getBrief, listPeople, setAccountArchived, type Brief } from "@/lib/api/accounts";
 import { listTasks, patchTask, type Task } from "@/lib/api/tasks";
 import { listResearchRuns, startResearchRun, type DiscoveryRow } from "@/lib/api/research";
+import { listPlaybooks, type PlaybookView } from "@/lib/api/playbooks";
 import { DiscoveryResults } from "@/components/research/DiscoveryResults";
 import { WhyNowCard } from "@/components/research/WhyNowCard";
 import { createDraft, listDrafts, type Draft } from "@/lib/api/drafts";
@@ -166,6 +167,20 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
   // Research start feedback: the request in flight, and an error shown next to the run's progress
   const [startingResearch, setStartingResearch] = useState(false);
   const [researchError, setResearchError] = useState<string | null>(null);
+  const [playbooks, setPlaybooks] = useState<PlaybookView[]>([]);
+  const [activePlaybookKey, setActivePlaybookKey] = useState<string>("infrastructure");
+  const [selectedPlaybookId, setSelectedPlaybookId] = useState<string>("");
+  useEffect(() => {
+    listPlaybooks(workspaceId)
+      .then((res) => {
+        const activePbs = res.playbooks.filter((p) => !p.archived);
+        setPlaybooks(activePbs);
+        setActivePlaybookKey(res.activeTemplateKey || "infrastructure");
+        const def = activePbs.find((p) => p.templateKey === res.activeTemplateKey) ?? activePbs[0];
+        if (def) setSelectedPlaybookId((cur) => cur || def.id);
+      })
+      .catch(() => {});
+  }, [workspaceId]);
   const [showTaskForm, setShowTaskForm] = useState(false);
   const [taskNotice, setTaskNotice] = useState<string | null>(null);
   const [tasks, setTasks] = useState<Task[]>([]);
@@ -383,6 +398,7 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
         mode: "account",
         query: "infrastructure expansion, hiring, refresh or procurement",
         accountId,
+        playbookVersionId: selectedPlaybookId || undefined,
         budget: 3,
       });
       setRunId(researchRunId);
@@ -652,11 +668,26 @@ function AccountBrief({ workspaceId, accountId }: { workspaceId: string; account
           <Card>
             <p className="text-sm text-[var(--muted)]">
               {researchDone
-                ? "Run it again to look for newer signals. It uses the workspace's active playbook."
-                : "Start research to look for buying signals. It uses the workspace's active playbook."}
+                ? "Run it again to look for newer signals using the selected playbook."
+                : "Start research to look for buying signals using the selected playbook."}
             </p>
             {can("research") ? (
-              <div className="mt-3">
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                {playbooks.length > 0 ? (
+                  <select
+                    aria-label="Playbook for research"
+                    value={selectedPlaybookId}
+                    disabled={account.researchState === "researching" || startingResearch}
+                    onChange={(e) => setSelectedPlaybookId(e.target.value)}
+                    className="h-9 rounded-lg border border-[var(--line)] bg-white px-3 text-sm text-[var(--foreground)]"
+                  >
+                    {playbooks.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        Playbook: {p.name}{p.templateKey === activePlaybookKey ? " (active)" : ""}
+                      </option>
+                    ))}
+                  </select>
+                ) : null}
                 <Button
                   variant={researchDone ? undefined : "primary"}
                   disabled={account.researchState === "researching" || startingResearch}
