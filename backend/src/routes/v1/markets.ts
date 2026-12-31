@@ -257,6 +257,7 @@ export async function marketRoutes(app: FastifyInstance) {
       z.object({
         workspaceId: z.string().trim().optional(),
         accountIds: z.array(z.string().min(1)).min(1),
+        templateKey: z.string().trim().min(1).optional(),
       }),
       req.body ?? {},
     );
@@ -279,6 +280,7 @@ export async function marketRoutes(app: FastifyInstance) {
           marketId: id,
           userId: m.userId,
           accountIds: body.accountIds,
+          templateKey: body.templateKey,
         }),
       }),
     });

@@ -336,6 +336,25 @@ The frontend mirrors this: `frontend/src/lib/api/<topic>.ts` holds the functions
 
 ---
 
+## 8b. Intelligence workflow (Market Map → Opportunities → Plan)
+
+Alongside the core **Discover → Watchlist → Outreach** flow, Insyder includes five connected intelligence pages:
+
+1. **AI Market Intelligence Map** (`Discover → Market map`): Build a regional TAM/ICP map from an offer, website, or CSV. Select a **Playbook** and either **Research** selected accounts (batch research) or **Send to Monitor**—both promote accounts from `market_map` into your **Watchlist**.
+2. **Predictive Opportunity Engine** (`Accounts → Opportunities`): Select a **Market Map** and **Playbook** and click **Detect** to surface accounts with two or more independent buying signals within 90 days. Once detected, new evidence from **Research** or **Monitors** automatically recomputes opportunity scores.
+3. **Buying Committee Intelligence** (`Accounts → Opportunities → Buying Committee`): Map decision roles, reporting lines, and stakeholder gaps for any detected opportunity.
+4. **AI Sales Strategist** (`Accounts → Opportunities → Sales Strategist`): Turn an opportunity (with its Buying Committee and verified evidence) into an editable 30-day engagement plan and **Outreach** drafts.
+5. **Competitor Displacement Intelligence** (`Accounts → Competitor watchlist`): Track incumbent suppliers, verified contract end dates, and renewal reminders, and feed accounts back into **Market Map** segments or **Opportunities**.
+
+### Additional platform & workspace modules
+
+- **In-app Email & Mailboxes** (`Settings → Email`, account **Emails** tab): Connect Gmail, Microsoft Graph, or IMAP mailboxes to send approved outreach drafts and sync replies into account threads.
+- **Billing & Plans** (`Settings → Plan & billing`): Stripe-backed plans, monthly research unit quotas, and cadence entitlements.
+- **Contact & Support Inbox**: In-app messaging between workspace members, tenant admins, and platform admins (including password-help requests).
+- **Public Blog & Free Resources** (Platform admin + public site): Blog publishing with AI topic discovery, demo requests, and gated free resources (guides/signals) with lead-capture submissions.
+
+---
+
 ## 9. Ground rules the app enforces
 
 - **Nothing is ever sent automatically.** No emails, calls or messages. Drafts are written, checked and approved, then people use them themselves.

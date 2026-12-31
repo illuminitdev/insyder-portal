@@ -345,9 +345,11 @@ export default function PredictiveOpportunitiesPage() {
               <div className="space-y-1">
                 <p className="font-semibold text-[var(--foreground)]">How Predictive Opportunity Engine is used</p>
                 <p>
-                  Spot accounts showing at least two independent buying signals within 90 days, ranked transparently by
-                  fit, evidence, recency, and source quality. Review the rationale, then accept and assign a seller,
-                  request research, or dismiss.
+                  Select a <strong>Market Map</strong> and <strong>Playbook</strong> and click <strong>Detect</strong>{" "}
+                  to spot accounts showing at least two independent buying signals within 90 days, ranked by fit,
+                  evidence, recency, and source quality. Once detected, new evidence from <strong>Research</strong> or{" "}
+                  <strong>Monitors</strong> automatically recomputes scores. Accept an opportunity to assign a seller,
+                  open its <strong>Buying Committee</strong>, or build a 30-day plan in <strong>AI Sales Strategist</strong>.
                 </p>
               </div>
             </div>

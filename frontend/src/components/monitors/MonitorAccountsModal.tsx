@@ -38,6 +38,7 @@ export function MonitorAccountsModal({
   const [showAddAccount, setShowAddAccount] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
   const [playbooks, setPlaybooks] = useState<PlaybookView[]>([]);
+  const [workspaceActiveKey, setWorkspaceActiveKey] = useState<string>("infrastructure");
   const [activeTemplateKey, setActiveTemplateKey] = useState<string>("infrastructure");
   const { cadenceOptions, defaultCadence } = usePlan(workspaceId);
   const [selectedCadence, setSelectedCadence] = useState<number>(168);
@@ -71,6 +72,7 @@ export function MonitorAccountsModal({
       if (!active) return;
       const activePbs = pbRes.playbooks.filter((p) => !p.archived);
       setPlaybooks(activePbs);
+      setWorkspaceActiveKey(pbRes.activeTemplateKey || "infrastructure");
       setActiveTemplateKey(pbRes.activeTemplateKey || activePbs[0]?.templateKey || "infrastructure");
       setAllAccounts(accRes.accounts);
     });
@@ -92,10 +94,10 @@ export function MonitorAccountsModal({
     try {
       setCreating(true);
       setError(null);
-      // Automatically inherits the account's research playbook on the backend
       const res = await createMonitorFromAccounts(workspaceId, {
         accountIds: targetAccounts.map((a) => a.id),
         cadenceHours: selectedCadence,
+        templateKey: activeTemplateKey || undefined,
       });
       onSuccess(res.monitor, targetAccounts.length);
       onClose();
@@ -262,15 +264,34 @@ export function MonitorAccountsModal({
           )}
         </div>
 
-        {/* Inherited Signals / Criteria Banner */}
+        {/* Playbook selector & signals preview */}
+        {playbooks.length > 0 ? (
+          <Field label="Playbook" hint="Signals and time window used when checking these accounts">
+            <select
+              className={inputClass}
+              value={activeTemplateKey}
+              disabled={creating}
+              onChange={(e) => setActiveTemplateKey(e.target.value)}
+            >
+              {playbooks.map((p) => (
+                <option key={p.id} value={p.templateKey}>
+                  {p.name}{p.templateKey === workspaceActiveKey ? " (active)" : ""}
+                </option>
+              ))}
+            </select>
+          </Field>
+        ) : null}
+
         <div className="rounded-[10px] bg-[var(--surface-sunken)] p-3 text-xs text-[var(--muted)] space-y-1.5 border border-[var(--line)]">
           <div className="flex items-center justify-between">
             <span className="font-semibold text-[var(--foreground)]">
               {activePlaybook?.name ?? "Research signals"}
             </span>
-            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
-              <Check size={10} aria-hidden /> Inherited from research
-            </span>
+            {activePlaybook?.templateKey === workspaceActiveKey ? (
+              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2 py-0.5 text-[10px] font-semibold text-emerald-700">
+                <Check size={10} aria-hidden /> Active playbook
+              </span>
+            ) : null}
           </div>
           <div>
             <span className="font-medium text-[var(--foreground)]">Signals to monitor: </span>
