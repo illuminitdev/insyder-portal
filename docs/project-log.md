@@ -241,3 +241,8 @@ Last synced: 2026-12-03.
   UI: Contact in the account menu, Profile and Settings (`[portal]/settings/contact`); Inbox in the admin portal
   (`[portal]/inbox`) and platform (`/platform/inbox`), unread counts in the menu, bell groups `support_inbox` /
   `support_replies`. Shared components in `components/support/`. Tests: `src/test/support.test.ts` (needs TEST_DATABASE_URL).
+- 2026-12-31 — Unified Playbook selection across Market Map, Account Monitors, and Account Research + updated `(i)` info banners:
+  - Backend: `POST /v1/markets/:id/monitor` and `sendMarketAccountsToMonitor` accept `templateKey` and forward it to `createMonitorFromAccounts`.
+  - Backend: `POST /v1/workspaces/:workspaceId/research-runs/batch` accepts `playbookVersionId` and promotes `market_map` accounts to `source: "discovery"` (so they appear in Watchlist).
+  - Frontend: Added Playbook selector (defaulting to workspace active playbook) + **Research** batch action on Market Map (`discover/markets/page.tsx`), Playbook selector on `MonitorAccountsModal.tsx` (passing `templateKey`), and Playbook selector on single-account research (`accounts/detail/page.tsx`).
+  - Frontend: Updated `(i)` info banners on the 5 intelligence pages (`markets`, `opportunities`, `committee`, `plan`, `competitors`) and synced `docs/how-it-works.md`, `docs/exa-research.md`, and `docs/tech-and-data.md` (leaving `docs/feature-spec-v2.1.md` untouched).

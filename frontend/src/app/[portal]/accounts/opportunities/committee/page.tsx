@@ -352,9 +352,9 @@ export default function BuyingCommitteePage() {
               <div className="space-y-1">
                 <p className="font-semibold text-[var(--foreground)]">How Buying Committee Intelligence is used</p>
                 <p>
-                  Map decision roles, track reporting and influence relationships, and spot missing stakeholders across
-                  an opportunity. Confirm or reject proposed roles, protect human edits from auto-refresh, and push role
-                  gaps into research tasks or <strong>AI Sales Strategist</strong> discovery questions.
+                  Map decision roles, reporting lines, and influence relationships for any detected opportunity. Confirm
+                  or reject proposed roles, lock human edits against auto-refresh, and push role gaps into research
+                  tasks or <strong>AI Sales Strategist</strong> discovery questions.
                 </p>
               </div>
             </div>

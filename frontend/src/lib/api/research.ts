@@ -159,6 +159,25 @@ export function deleteResearchRun(workspaceId: string, id: string) {
   });
 }
 
+/** Queue research on up to 50 accounts at once using the selected or active playbook. */
+export function startBatchResearchRun(
+  workspaceId: string,
+  body: {
+    accountIds: string[];
+    budgetPerAccount?: number;
+    playbookVersionId?: string;
+  },
+) {
+  return api<{
+    queued: Array<{ accountId: string; researchRunId: string }>;
+    skipped: Array<{ accountId: string; reason: string }>;
+    unitsReserved: number;
+  }>(`/v1/workspaces/${workspaceId}/research-runs/batch`, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
 /** Find an account's decision makers with work emails (runs in the background, 1 research unit). */
 export function findAccountContacts(workspaceId: string, accountId: string) {
   return api<{ researchRunId: string; status: string; reused: boolean }>(

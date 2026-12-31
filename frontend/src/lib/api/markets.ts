@@ -228,13 +228,14 @@ export async function sendMarketAccountsToMonitor(
   marketId: string,
   accountIds: string[],
   idempotencyKey = makeIdempotencyKey(),
+  templateKey?: string,
 ) {
   return api<{ monitorId: string; monitoredCount: number; excludedCount: number }>(
     `/v1/markets/${encodeURIComponent(marketId)}/monitor`,
     {
       method: "POST",
       headers: { "Idempotency-Key": idempotencyKey },
-      body: JSON.stringify({ workspaceId, accountIds }),
+      body: JSON.stringify({ workspaceId, accountIds, ...(templateKey ? { templateKey } : {}) }),
     },
   );
 }
